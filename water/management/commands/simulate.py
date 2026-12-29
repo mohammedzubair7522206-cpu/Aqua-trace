@@ -18,7 +18,12 @@ from django.core.management.base import BaseCommand
 from django.utils import timezone
 
 from water.models import Tank, TankReading
-from water.services import compute_next_reading, floor_to_15_minutes, get_settings
+from water.services import (
+    compute_next_reading,
+    evaluate_alerts_for_all_tanks,
+    floor_to_15_minutes,
+    get_settings,
+)
 
 
 class Command(BaseCommand):
@@ -80,8 +85,10 @@ class Command(BaseCommand):
                         apply_faults=True,
                         single_tick=True,
                     )
+                    new_alerts = evaluate_alerts_for_all_tanks(setting=setting)
                     self.stdout.write(
-                        f"[{timezone.localtime(timezone.now()):%Y-%m-%d %H:%M:%S}] Created {created} new reading(s)."
+                        f"[{timezone.localtime(timezone.now()):%Y-%m-%d %H:%M:%S}] "
+                        f"Created {created} new reading(s), {len(new_alerts)} new alert(s)."
                     )
                     time_module.sleep(interval)
             except KeyboardInterrupt:

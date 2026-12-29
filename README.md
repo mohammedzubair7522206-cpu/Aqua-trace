@@ -41,8 +41,14 @@ To import real HMWSSB source reservoir data from CSV:
 python manage.py import_sources path\to\reservoirs_daily.csv
 ```
 
+To evaluate all alert and wastage rules across active tanks:
+```powershell
+python manage.py evaluate_alerts
+```
+
 ## Documentation
 - [Build Progress](docs/PROGRESS.md)
 - [Step 1 Report](docs/STEP_1_REPORT.md)
 - [Step 2 Report](docs/STEP_2_REPORT.md)
 - [Step 3 Report](docs/STEP_3_REPORT.md)
+- [Step 4 Report](docs/STEP_4_REPORT.md)

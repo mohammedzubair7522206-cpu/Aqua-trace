@@ -2,7 +2,7 @@
 import json
 import os
 import tempfile
-from datetime import datetime, time
+from datetime import datetime, time, timedelta
 from io import StringIO
 from pathlib import Path
 from unittest.mock import patch
@@ -12,13 +12,15 @@ from django.core.management import call_command
 from django.test import TestCase
 from django.utils import timezone
 
-from water.models import Profile, SourceReading, SupplyWindow, Tank, TankReading, Zone
+from water.models import ActivityLog, Alert, Profile, SourceReading, SupplyWindow, Tank, TankReading, Zone
 from water.services import (
     calculate_level_percent,
     calculate_people_served,
     calculate_source_days_of_water,
     calculate_source_percent_full,
     compute_next_reading,
+    evaluate_alerts_for_all_tanks,
+    evaluate_alerts_for_tank,
     get_tank_status,
 )
 
@@ -254,3 +256,173 @@ class Step3OfficerAndSourcesTests(TestCase):
         self.assertContains(resp, "50.0%")
         self.assertContains(resp, "rough estimate")
         self.assertNotContains(resp, "Unknown Lake")
+
+
+class Step4AlertsAndFaultsTests(TestCase):
+    @classmethod
+    def setUpTestData(cls):
+        with patch.dict(os.environ, {"AQUATRACE_DEMO_PASSWORD": TEST_DEMO_PASSWORD}):
+            call_command("seed", stdout=StringIO())
+
+    def test_normal_simulated_data_raises_no_alerts(self):
+        call_command("simulate", "--days", "3", "--seed", "99", stdout=StringIO())
+        created = evaluate_alerts_for_all_tanks()
+        self.assertEqual(len(created), 0)
+        self.assertEqual(Alert.objects.count(), 0)
+
+    def test_low_water_warns_then_escalates_without_duplicate(self):
+        tank = Tank.objects.first()
+        now = timezone.now()
+        TankReading.objects.create(
+            tank=tank,
+            time=now - timedelta(minutes=15),
+            volume_litres=tank.capacity_litres * 0.40,
+            level_percent=40.0,
+            inflow_litres=1000,
+            outflow_litres=1000,
+        )
+        evaluate_alerts_for_tank(tank)
+        self.assertEqual(Alert.objects.filter(tank=tank, type="low_water").count(), 1)
+        self.assertEqual(Alert.objects.get(tank=tank, type="low_water").severity, "warning")
+
+        TankReading.objects.create(
+            tank=tank,
+            time=now,
+            volume_litres=tank.capacity_litres * 0.15,
+            level_percent=15.0,
+            inflow_litres=0,
+            outflow_litres=1000,
+        )
+        evaluate_alerts_for_tank(tank)
+        self.assertEqual(Alert.objects.filter(tank=tank, type="low_water").count(), 1)
+        self.assertEqual(Alert.objects.get(tank=tank, type="low_water").severity, "critical")
+
+    def test_overflow_and_off_hours_alerts_raise_once(self):
+        tank = Tank.objects.first()
+        tz = timezone.get_current_timezone()
+        # 10:00 is outside both 06:00-08:00 and 17:00-19:00 supply windows.
+        outside_dt = timezone.make_aware(datetime.combine(timezone.localdate(), time(10, 0)), tz)
+        daily_demand = tank.people_served * 135
+
+        TankReading.objects.create(
+            tank=tank,
+            time=outside_dt,
+            volume_litres=tank.capacity_litres * 0.97,
+            level_percent=97.0,
+            inflow_litres=daily_demand * 0.05,
+            outflow_litres=daily_demand * 0.02,
+        )
+        evaluate_alerts_for_tank(tank)
+        evaluate_alerts_for_tank(tank)
+        self.assertEqual(Alert.objects.filter(tank=tank, type="overflow").count(), 1)
+        self.assertEqual(Alert.objects.filter(tank=tank, type="off_hours").count(), 1)
+
+    def test_leak_alert_detects_loss_and_skips_when_zero_inflow_or_full(self):
+        tank = Tank.objects.first()
+        now = timezone.now()
+        daily_demand = tank.people_served * 135
+
+        # Case 1: 10% unexplained loss over 24h -> raises leak alert once.
+        start_vol = tank.capacity_litres * 0.70
+        inflow_total = daily_demand
+        TankReading.objects.create(
+            tank=tank,
+            time=now - timedelta(hours=24),
+            volume_litres=start_vol,
+            level_percent=70.0,
+            inflow_litres=0,
+            outflow_litres=0,
+        )
+        TankReading.objects.create(
+            tank=tank,
+            time=now,
+            volume_litres=start_vol + inflow_total * 0.90,
+            level_percent=80.0,
+            inflow_litres=inflow_total,
+            outflow_litres=0,
+        )
+        evaluate_alerts_for_tank(tank)
+        evaluate_alerts_for_tank(tank)
+        self.assertEqual(Alert.objects.filter(tank=tank, type="leak").count(), 1)
+
+        # Case 2: zero inflow should skip leak check.
+        Alert.objects.all().delete()
+        TankReading.objects.all().delete()
+        TankReading.objects.create(
+            tank=tank,
+            time=now - timedelta(hours=24),
+            volume_litres=start_vol,
+            level_percent=70.0,
+            inflow_litres=0,
+            outflow_litres=0,
+        )
+        TankReading.objects.create(
+            tank=tank,
+            time=now,
+            volume_litres=start_vol - 50000,
+            level_percent=65.0,
+            inflow_litres=0,
+            outflow_litres=0,
+        )
+        evaluate_alerts_for_tank(tank)
+        self.assertEqual(Alert.objects.filter(tank=tank, type="leak").count(), 0)
+
+        # Case 3: tank was full (100%) should skip leak check.
+        TankReading.objects.all().delete()
+        TankReading.objects.create(
+            tank=tank,
+            time=now - timedelta(hours=24),
+            volume_litres=tank.capacity_litres,
+            level_percent=100.0,
+            inflow_litres=0,
+            outflow_litres=0,
+        )
+        TankReading.objects.create(
+            tank=tank,
+            time=now,
+            volume_litres=tank.capacity_litres,
+            level_percent=100.0,
+            inflow_litres=inflow_total,
+            outflow_litres=0,
+        )
+        evaluate_alerts_for_tank(tank)
+        self.assertEqual(Alert.objects.filter(tank=tank, type="leak").count(), 0)
+
+    def test_overuse_alert_raises_once(self):
+        tank = Tank.objects.first()
+        now = timezone.now()
+        daily_demand = tank.people_served * 135
+        TankReading.objects.create(
+            tank=tank,
+            time=now - timedelta(hours=12),
+            volume_litres=tank.capacity_litres * 0.80,
+            level_percent=80.0,
+            inflow_litres=daily_demand * 0.5,
+            outflow_litres=daily_demand * 0.7,
+        )
+        TankReading.objects.create(
+            tank=tank,
+            time=now,
+            volume_litres=tank.capacity_litres * 0.70,
+            level_percent=70.0,
+            inflow_litres=daily_demand * 0.5,
+            outflow_litres=daily_demand * 0.7,
+        )
+        evaluate_alerts_for_tank(tank)
+        evaluate_alerts_for_tank(tank)
+        self.assertEqual(Alert.objects.filter(tank=tank, type="overuse").count(), 1)
+
+    def test_admin_fault_switch_logs_activity_and_blocks_non_admin(self):
+        tank = Tank.objects.first()
+        url = f"/control/fault/{tank.id}/"
+
+        self.client.login(username="officer_serilingampally", password=TEST_DEMO_PASSWORD)
+        self.assertEqual(self.client.post(url, {"active_fault": "leak"}).status_code, 403)
+        self.client.logout()
+
+        self.client.login(username="admin", password=TEST_DEMO_PASSWORD)
+        resp = self.client.post(url, {"active_fault": "leak"})
+        self.assertRedirects(resp, "/control/")
+        tank.refresh_from_db()
+        self.assertEqual(tank.active_fault, "leak")
+        self.assertTrue(ActivityLog.objects.filter(action="set_tank_fault", new_value="leak").exists())

@@ -8,7 +8,7 @@ from datetime import timedelta
 
 from django.utils import timezone
 
-from .models import ActivityLog, Setting, TankReading
+from .models import ActivityLog, Alert, Setting, Tank, TankReading
 
 
 def get_settings():
@@ -213,3 +213,189 @@ def compute_next_reading(tank, reading_time, previous_volume, windows, setting=N
         outflow_litres=round(outflow, 2),
         origin=TankReading.Origin.SIMULATED,
     )
+
+
+def _upsert_unresolved_alert(tank, alert_type, severity, message, suggested_action):
+    """Keep only ONE unresolved alert (open or assigned) per tank and type.
+
+    Returns (alert, created).
+    """
+    existing = Alert.objects.filter(
+        tank=tank,
+        type=alert_type,
+        status__in=[Alert.Status.OPEN, Alert.Status.ASSIGNED],
+    ).first()
+    if existing:
+        # Escalate severity / refresh message without creating a duplicate alert.
+        changed = False
+        if existing.severity != severity and severity == Alert.Severity.CRITICAL:
+            existing.severity = severity
+            changed = True
+        if existing.message != message:
+            existing.message = message
+            changed = True
+        if changed:
+            existing.save(update_fields=["severity", "message"])
+        return existing, False
+
+    alert = Alert.objects.create(
+        tank=tank,
+        type=alert_type,
+        severity=severity,
+        status=Alert.Status.OPEN,
+        message=message,
+        suggested_action=suggested_action,
+    )
+    return alert, True
+
+
+def evaluate_alerts_for_tank(tank, setting=None):
+    """Run all five alert/wastage rules for one tank using stored SQLite readings.
+
+    Rules from specification:
+    1. Low water: Warning <= 50%, Critical <= 20%.
+    2. Overflow risk: level > 95% and inflow > outflow.
+    3. Possible tank leak: over 24h, (inflow - outflow - volume_change) > 5% of inflow.
+       Skip if inflow is zero or the tank was full (>= 99.9%).
+    4. Off-hours flow: latest reading outside supply windows with outflow > 1% of daily demand.
+    5. Overuse: outflow in the last 24h > 120% of daily demand.
+
+    Returns the list of newly created Alert objects.
+    """
+    if setting is None:
+        setting = get_settings()
+
+    latest = tank.readings.order_by("-time").first()
+    if not latest:
+        return []
+
+    created_alerts = []
+    daily_demand = float(tank.people_served) * float(setting.litres_per_person)
+    windows = list(tank.supply_windows.all())
+
+    # 1. Low water
+    if latest.level_percent <= setting.low_water_critical_pct:
+        alert, created = _upsert_unresolved_alert(
+            tank=tank,
+            alert_type=Alert.AlertType.LOW_WATER,
+            severity=Alert.Severity.CRITICAL,
+            message=f"Critical low level: {latest.level_percent:.1f}% (threshold <= {setting.low_water_critical_pct:.0f}%).",
+            suggested_action="Arrange more supply",
+        )
+        if created:
+            created_alerts.append(alert)
+    elif latest.level_percent <= setting.low_water_warning_pct:
+        alert, created = _upsert_unresolved_alert(
+            tank=tank,
+            alert_type=Alert.AlertType.LOW_WATER,
+            severity=Alert.Severity.WARNING,
+            message=f"Low water warning: {latest.level_percent:.1f}% (threshold <= {setting.low_water_warning_pct:.0f}%).",
+            suggested_action="Arrange more supply",
+        )
+        if created:
+            created_alerts.append(alert)
+
+    # 2. Overflow risk
+    if latest.level_percent > setting.overflow_pct and latest.inflow_litres > latest.outflow_litres:
+        alert, created = _upsert_unresolved_alert(
+            tank=tank,
+            alert_type=Alert.AlertType.OVERFLOW,
+            severity=Alert.Severity.WARNING,
+            message=(
+                f"Overflow risk: level is {latest.level_percent:.1f}% "
+                f"(>{setting.overflow_pct:.0f}%) and inflow ({latest.inflow_litres:.0f} L) "
+                f"exceeds outflow ({latest.outflow_litres:.0f} L)."
+            ),
+            suggested_action="Close inlet valve",
+        )
+        if created:
+            created_alerts.append(alert)
+
+    # 4. Off-hours flow (check the latest reading against supply windows)
+    local_latest = timezone.localtime(latest.time)
+    if daily_demand > 0 and not is_in_supply_window(local_latest, windows):
+        threshold = daily_demand * (setting.off_hours_pct / 100.0)
+        if latest.outflow_litres > threshold:
+            alert, created = _upsert_unresolved_alert(
+                tank=tank,
+                alert_type=Alert.AlertType.OFF_HOURS,
+                severity=Alert.Severity.WARNING,
+                message=(
+                    f"Off-hours outflow at {local_latest:%H:%M}: {latest.outflow_litres:.0f} L "
+                    f"(>{setting.off_hours_pct:.1f}% of daily demand)."
+                ),
+                suggested_action="Check outlet valve and line",
+            )
+            if created:
+                created_alerts.append(alert)
+
+    # Last 24h window for leak and overuse checks
+    window_start = latest.time - timedelta(hours=24)
+    recent_24h = list(tank.readings.filter(time__gte=window_start, time__lte=latest.time).order_by("time"))
+    if len(recent_24h) >= 2:
+        total_inflow = sum(r.inflow_litres for r in recent_24h)
+        total_outflow = sum(r.outflow_litres for r in recent_24h)
+        # Note: volume change starts from the reading immediately before the window's first flow
+        # if available, otherwise from recent_24h[0].
+        first_reading = recent_24h[0]
+        prev_before = tank.readings.filter(time__lt=first_reading.time).order_by("-time").first()
+        if prev_before:
+            volume_change = latest.volume_litres - prev_before.volume_litres
+            flow_in = total_inflow
+            flow_out = total_outflow
+        else:
+            # Exclude the first reading's flows so inflow/outflow match the change between [0] and [-1].
+            volume_change = latest.volume_litres - first_reading.volume_litres
+            flow_in = sum(r.inflow_litres for r in recent_24h[1:])
+            flow_out = sum(r.outflow_litres for r in recent_24h[1:])
+
+        was_full = any(r.level_percent >= 99.9 for r in recent_24h)
+
+        # 3. Possible tank leak
+        if flow_in > 0 and not was_full:
+            unexplained_loss = flow_in - flow_out - volume_change
+            leak_threshold = flow_in * (setting.leak_loss_pct / 100.0)
+            if unexplained_loss > leak_threshold:
+                loss_pct = (unexplained_loss / flow_in) * 100.0
+                alert, created = _upsert_unresolved_alert(
+                    tank=tank,
+                    alert_type=Alert.AlertType.LEAK,
+                    severity=Alert.Severity.CRITICAL,
+                    message=(
+                        f"Possible tank leak over 24h: unexplained loss {unexplained_loss:.0f} L "
+                        f"({loss_pct:.1f}% of inflow, threshold >{setting.leak_loss_pct:.1f}%)."
+                    ),
+                    suggested_action="Inspect tank and meters",
+                )
+                if created:
+                    created_alerts.append(alert)
+
+        # 5. Overuse
+        if daily_demand > 0:
+            overuse_threshold = daily_demand * (setting.overuse_pct / 100.0)
+            if total_outflow > overuse_threshold:
+                ratio_pct = (total_outflow / daily_demand) * 100.0
+                alert, created = _upsert_unresolved_alert(
+                    tank=tank,
+                    alert_type=Alert.AlertType.OVERUSE,
+                    severity=Alert.Severity.WARNING,
+                    message=(
+                        f"Overuse over 24h: outflow {total_outflow:.0f} L "
+                        f"({ratio_pct:.1f}% of expected daily demand)."
+                    ),
+                    suggested_action="Inspect the area",
+                )
+                if created:
+                    created_alerts.append(alert)
+
+    return created_alerts
+
+
+def evaluate_alerts_for_all_tanks(setting=None):
+    """Evaluate all alert rules across every active tank."""
+    if setting is None:
+        setting = get_settings()
+    created = []
+    for tank in Tank.objects.filter(active=True).prefetch_related("supply_windows"):
+        created.extend(evaluate_alerts_for_tank(tank, setting=setting))
+    return created

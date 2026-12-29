@@ -1,4 +1,5 @@
 """Views for AquaTrace Step 1: foundation, authentication, and role access."""
+from django.contrib import messages
 from django.contrib.auth import authenticate, login, logout
 from django.contrib.auth.forms import AuthenticationForm
 from django.shortcuts import get_object_or_404, redirect, render
@@ -9,12 +10,14 @@ from .permissions import role_required, user_can_access_tank
 from .services import (
     calculate_source_days_of_water,
     calculate_source_percent_full,
+    evaluate_alerts_for_all_tanks,
     get_dashboard_url_for_user,
     get_settings,
     get_tank_chart_series,
     get_tank_status,
     get_tank_summary,
     get_user_profile,
+    log_activity,
 )
 
 
@@ -141,7 +144,7 @@ def staff_logout(request):
 
 @role_required("admin")
 def admin_control(request):
-    """Admin city overview (Step 1: live counts from database; graphs in Step 6)."""
+    """Admin city overview with fault switch controls and alert evaluator."""
     zones = Zone.objects.prefetch_related("tanks").all()
     counts = {
         "zones": zones.count(),
@@ -152,14 +155,63 @@ def admin_control(request):
         "open_complaints": Complaint.objects.exclude(status__in=["closed", "rejected"]).count(),
         "open_jobs": Job.objects.exclude(status="done").count(),
     }
+    recent_alerts = Alert.objects.select_related("tank", "tank__zone").order_by("-created")[:15]
     return render(
         request,
         "water/control.html",
         {
             "zones": zones,
             "counts": counts,
+            "fault_choices": Tank.FaultType.choices,
+            "recent_alerts": recent_alerts,
         },
     )
+
+
+@require_POST
+@role_required("admin")
+def set_tank_fault(request, tank_id):
+    """Toggle a demo fault switch on one tank and write an ActivityLog entry."""
+    tank = get_object_or_404(Tank, pk=tank_id)
+    new_fault = request.POST.get("active_fault", "").strip()
+    valid_faults = {choice[0] for choice in Tank.FaultType.choices}
+    if new_fault not in valid_faults:
+        messages.error(request, "Invalid fault option.")
+        return redirect("control")
+
+    old_fault = tank.active_fault
+    if old_fault != new_fault:
+        tank.active_fault = new_fault
+        tank.save(update_fields=["active_fault"])
+        log_activity(
+            request.user,
+            "set_tank_fault",
+            tank,
+            old_value=old_fault,
+            new_value=new_fault,
+        )
+        messages.success(
+            request,
+            f"Updated demo fault for {tank.name}: {tank.get_active_fault_display()}.",
+        )
+    else:
+        messages.info(request, f"No change for {tank.name} (already {tank.get_active_fault_display()}).")
+    return redirect("control")
+
+
+@require_POST
+@role_required("admin")
+def run_alert_check(request):
+    """Manually trigger the alert/wastage evaluation rules from the Admin overview."""
+    created = evaluate_alerts_for_all_tanks()
+    log_activity(
+        request.user,
+        "evaluate_alerts",
+        "All active tanks",
+        new_value=f"{len(created)} new alert(s)",
+    )
+    messages.success(request, f"Alert check complete: {len(created)} new alert(s) created.")
+    return redirect("control")
 
 
 @role_required("officer", "admin")
