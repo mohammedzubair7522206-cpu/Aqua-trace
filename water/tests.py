@@ -14,10 +14,14 @@ from django.utils import timezone
 
 from water.models import ActivityLog, Alert, Complaint, Job, Profile, SourceReading, SupplyWindow, Tank, TankReading, Zone
 from water.services import (
+    calculate_forecast_error_pct,
+    calculate_hours_to_empty,
     calculate_level_percent,
     calculate_people_served,
+    calculate_shortage_risk,
     calculate_source_days_of_water,
     calculate_source_percent_full,
+    calculate_weekday_forecast,
     compute_next_reading,
     evaluate_alerts_for_all_tanks,
     evaluate_alerts_for_tank,
@@ -597,3 +601,134 @@ class Step5ComplaintsAndJobsTests(TestCase):
         tank.refresh_from_db()
         self.assertEqual(alert.status, "resolved")
         self.assertEqual(tank.active_fault, "none")
+
+
+class Step6PredictionsAndAdminTests(TestCase):
+    @classmethod
+    def setUpTestData(cls):
+        with patch.dict(os.environ, {"AQUATRACE_DEMO_PASSWORD": TEST_DEMO_PASSWORD}):
+            call_command("seed", stdout=StringIO())
+
+    def test_hours_to_empty_hand_calculation_and_not_emptying(self):
+        tank = Tank.objects.first()
+        now = timezone.now()
+        # Each 15-min slot: outflow=3000, inflow=500 -> net outflow per 15m = 2500 L
+        # Net outflow per hour = 2500 * 4 = 10,000 L/hr.
+        # Stored volume = 50,000 L -> 50,000 / 10,000 = 5.0 hours.
+        for i in range(4):
+            TankReading.objects.create(
+                tank=tank,
+                time=now - timedelta(minutes=15 * i),
+                volume_litres=50000,
+                level_percent=50.0,
+                inflow_litres=500,
+                outflow_litres=3000,
+            )
+        hours, text = calculate_hours_to_empty(tank)
+        self.assertEqual(hours, 5.0)
+        self.assertEqual(text, "5.0 hours")
+
+        # When inflow >= outflow -> "Not emptying"
+        TankReading.objects.all().delete()
+        TankReading.objects.create(
+            tank=tank,
+            time=now,
+            volume_litres=50000,
+            level_percent=50.0,
+            inflow_litres=3000,
+            outflow_litres=1000,
+        )
+        hours, text = calculate_hours_to_empty(tank)
+        self.assertIsNone(hours)
+        self.assertEqual(text, "Not emptying")
+
+    def test_weekday_forecast_and_error_hand_calculation(self):
+        tank = Tank.objects.first()
+        tz = timezone.get_current_timezone()
+        today = timezone.localdate()
+
+        # Target = today. Previous 4 same weekdays had outflows: 1000, 2000, 3000, 4000 -> avg = 2500.0
+        for weeks_back, amt in [(1, 1000), (2, 2000), (3, 3000), (4, 4000)]:
+            d = today - timedelta(days=7 * weeks_back)
+            dt = timezone.make_aware(datetime.combine(d, time(8, 0)), tz)
+            TankReading.objects.create(
+                tank=tank,
+                time=dt,
+                volume_litres=100000,
+                level_percent=60.0,
+                inflow_litres=0,
+                outflow_litres=amt,
+            )
+
+        forecast = calculate_weekday_forecast(tank, today)
+        self.assertEqual(forecast, 2500.0)
+
+        # Add yesterday = 2000 and 8 days ago = 1000
+        yesterday = today - timedelta(days=1)
+        eight_days_ago = today - timedelta(days=8)
+        TankReading.objects.create(
+            tank=tank,
+            time=timezone.make_aware(datetime.combine(eight_days_ago, time(8, 0)), tz),
+            volume_litres=100000,
+            level_percent=60.0,
+            inflow_litres=0,
+            outflow_litres=1000,
+        )
+        TankReading.objects.create(
+            tank=tank,
+            time=timezone.make_aware(datetime.combine(yesterday, time(8, 0)), tz),
+            volume_litres=100000,
+            level_percent=60.0,
+            inflow_litres=0,
+            outflow_litres=2000,
+        )
+        # Over the last 7 days (offsets 1..7), two days have both actual data and prior same-weekday history:
+        # - offset 1 (yesterday): actual=2000, prior avg(8 days ago)=1000 -> |2000-1000|/2000 = 50.0%
+        # - offset 7 (1 week ago): actual=1000, prior avg(2,3,4 weeks ago)=3000 -> |1000-3000|/1000 = 200.0%
+        # Mean forecast error = (50.0 + 200.0) / 2 = 125.0%
+        err = calculate_forecast_error_pct(tank, latest_date=today)
+        self.assertEqual(err, 125.0)
+
+    def test_shortage_risk_tiers(self):
+        # Predicted daily demand = 2000 -> next window demand = 1000
+        self.assertEqual(calculate_shortage_risk(15.0, 500, 2000), ("Critical", 1000.0))
+        self.assertEqual(calculate_shortage_risk(40.0, 800, 2000), ("High", 1000.0))
+        self.assertEqual(calculate_shortage_risk(40.0, 1500, 2000), ("Moderate", 1000.0))
+        self.assertEqual(calculate_shortage_risk(75.0, 1500, 2000), ("Low", 1000.0))
+
+    def test_admin_control_shows_overdue_and_city_charts_json(self):
+        tank = Tank.objects.first()
+        Complaint.objects.create(
+            code="AQ-900001",
+            tank=tank,
+            category="no_water",
+            description="Overdue demo",
+            address="Test",
+            citizen_name="Citizen",
+            phone="9999999999",
+            status="new",
+            due=timezone.now() - timedelta(hours=2),
+        )
+        self.client.login(username="admin", password=TEST_DEMO_PASSWORD)
+        resp = self.client.get("/control/")
+        self.assertEqual(resp.status_code, 200)
+        self.assertContains(resp, "AQ-900001")
+        self.assertContains(resp, "Overdue work requiring Admin attention")
+        self.assertContains(resp, 'id="admin-city-charts"')
+
+    def test_tank_detail_shows_predictions_and_simulated_label(self):
+        tank = Tank.objects.first()
+        TankReading.objects.create(
+            tank=tank,
+            time=timezone.now(),
+            volume_litres=tank.capacity_litres * 0.75,
+            level_percent=75.0,
+            inflow_litres=1000,
+            outflow_litres=1000,
+        )
+        self.client.login(username="admin", password=TEST_DEMO_PASSWORD)
+        resp = self.client.get(f"/tanks/{tank.id}/")
+        self.assertEqual(resp.status_code, 200)
+        self.assertContains(resp, "Simulated — demonstrates the method, not real demand")
+        self.assertContains(resp, "4-week same-weekday average")
+        self.assertContains(resp, "Not emptying")

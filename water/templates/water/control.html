@@ -45,25 +45,90 @@
 </div>
 
 <div class="row g-3 mb-4">
-  <div class="col-12 col-md-4">
+  <div class="col-6 col-md-3">
     <div class="aq-card p-3">
       <div class="small text-muted">Open / assigned alerts</div>
       <div class="aq-stat-value">{{ counts.open_alerts }}</div>
     </div>
   </div>
-  <div class="col-12 col-md-4">
+  <div class="col-6 col-md-3">
     <div class="aq-card p-3">
       <div class="small text-muted">Open complaints</div>
       <div class="aq-stat-value">{{ counts.open_complaints }}</div>
     </div>
   </div>
-  <div class="col-12 col-md-4">
+  <div class="col-6 col-md-3">
     <div class="aq-card p-3">
       <div class="small text-muted">Open technician jobs</div>
       <div class="aq-stat-value">{{ counts.open_jobs }}</div>
     </div>
   </div>
+  <div class="col-6 col-md-3">
+    <div class="aq-card p-3">
+      <div class="small text-muted">Overdue work</div>
+      <div class="aq-stat-value {% if counts.overdue_total > 0 %}text-danger{% endif %}">{{ counts.overdue_total }}</div>
+    </div>
+  </div>
 </div>
+
+<div class="row g-4 mb-4">
+  <div class="col-12 col-lg-4">
+    <div class="aq-card p-3 h-100">
+      <h2 class="h6 fw-bold mb-2">Supply vs consumption (7 days, ML)</h2>
+      <div style="position: relative; height: 220px;">
+        <canvas id="supplyConsumptionChart"></canvas>
+      </div>
+    </div>
+  </div>
+  <div class="col-12 col-lg-4">
+    <div class="aq-card p-3 h-100">
+      <h2 class="h6 fw-bold mb-2">Losses by zone (last 24h, L)</h2>
+      <div style="position: relative; height: 220px;">
+        <canvas id="lossesByZoneChart"></canvas>
+      </div>
+    </div>
+  </div>
+  <div class="col-12 col-lg-4">
+    <div class="aq-card p-3 h-100">
+      <h2 class="h6 fw-bold mb-2">Complaint trend (7 days, Demo)</h2>
+      <div style="position: relative; height: 220px;">
+        <canvas id="complaintTrendChart"></canvas>
+      </div>
+    </div>
+  </div>
+</div>
+
+{% if overdue_complaints or overdue_jobs %}
+  <div class="aq-card p-4 mb-4 border-danger">
+    <h2 class="h5 fw-bold text-danger mb-3">Overdue work requiring Admin attention</h2>
+    <div class="row g-3 small">
+      <div class="col-12 col-md-6">
+        <div class="fw-semibold mb-1">Overdue complaints ({{ overdue_complaints|length }})</div>
+        <ul class="list-group list-group-flush">
+          {% for c in overdue_complaints %}
+            <li class="list-group-item px-0 py-1">
+              <strong>{{ c.code }}</strong> — {{ c.tank.name }} ({{ c.get_status_display }}), due {{ c.due|date:"Y-m-d H:i" }}
+            </li>
+          {% empty %}
+            <li class="list-group-item px-0 py-1 text-muted">None</li>
+          {% endfor %}
+        </ul>
+      </div>
+      <div class="col-12 col-md-6">
+        <div class="fw-semibold mb-1">Overdue jobs ({{ overdue_jobs|length }})</div>
+        <ul class="list-group list-group-flush">
+          {% for j in overdue_jobs %}
+            <li class="list-group-item px-0 py-1">
+              <strong>Job #{{ j.id }}</strong> — {{ j.technician.username }} ({{ j.get_status_display }}), due {{ j.due|date:"Y-m-d H:i" }}
+            </li>
+          {% empty %}
+            <li class="list-group-item px-0 py-1 text-muted">None</li>
+          {% endfor %}
+        </ul>
+      </div>
+    </div>
+  </div>
+{% endif %}
 
 <div class="aq-card p-4 mb-4">
   <h2 class="h5 fw-bold mb-3">Zones, tanks &amp; demo fault switches</h2>
@@ -154,4 +219,46 @@
     <p class="text-muted small mb-0">No alerts raised. Normal baseline readings should raise none.</p>
   {% endif %}
 </div>
+
+{{ city_charts|json_script:"admin-city-charts" }}
+{% endblock %}
+
+{% block extra_scripts %}
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.4/dist/chart.umd.min.js"></script>
+<script>
+  const cityEl = document.getElementById("admin-city-charts");
+  if (cityEl && typeof Chart !== "undefined") {
+    const charts = JSON.parse(cityEl.textContent);
+
+    new Chart(document.getElementById("supplyConsumptionChart"), {
+      type: "line",
+      data: {
+        labels: charts.supply_consumption.labels,
+        datasets: [
+          { label: "Supply (ML)", data: charts.supply_consumption.supply_ml, borderColor: "#0b2545", tension: 0.2 },
+          { label: "Consumption (ML)", data: charts.supply_consumption.consumption_ml, borderColor: "#00b4d8", tension: 0.2 }
+        ]
+      },
+      options: { responsive: true, maintainAspectRatio: false, scales: { y: { beginAtZero: true } } }
+    });
+
+    new Chart(document.getElementById("lossesByZoneChart"), {
+      type: "bar",
+      data: {
+        labels: charts.losses_by_zone.labels,
+        datasets: [{ label: "Unexplained loss (L)", data: charts.losses_by_zone.losses_litres, backgroundColor: "#d97706", borderRadius: 5 }]
+      },
+      options: { responsive: true, maintainAspectRatio: false, plugins: { legend: { display: false } }, scales: { y: { beginAtZero: true } } }
+    });
+
+    new Chart(document.getElementById("complaintTrendChart"), {
+      type: "bar",
+      data: {
+        labels: charts.complaint_trend.labels,
+        datasets: [{ label: "Complaints", data: charts.complaint_trend.counts, backgroundColor: "#136f9f", borderRadius: 5 }]
+      },
+      options: { responsive: true, maintainAspectRatio: false, plugins: { legend: { display: false } }, scales: { y: { beginAtZero: true, ticks: { precision: 0 } } } }
+    });
+  }
+</script>
 {% endblock %}

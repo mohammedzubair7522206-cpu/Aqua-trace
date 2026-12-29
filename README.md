@@ -53,3 +53,4 @@ python manage.py evaluate_alerts
 - [Step 3 Report](docs/STEP_3_REPORT.md)
 - [Step 4 Report](docs/STEP_4_REPORT.md)
 - [Step 5 Report](docs/STEP_5_REPORT.md)
+- [Step 6 Report](docs/STEP_6_REPORT.md)

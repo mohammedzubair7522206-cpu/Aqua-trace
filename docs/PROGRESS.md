@@ -6,6 +6,6 @@
 | 2 | Readings: simulator and 35-day history | Complete — verified on GitHub (`5f51160`, tag `step-2`) | 2026-12-29 | [STEP_2_REPORT.md](STEP_2_REPORT.md) |
 | 3 | Officer views: zone dashboard, tank detail, graphs, source import | Complete — verified on GitHub (`c650b64`, tag `step-3`) | 2026-12-29 | [STEP_3_REPORT.md](STEP_3_REPORT.md) |
 | 4 | Alerts: all rules and fault switches | Complete — verified on GitHub (`e98776d`, tag `step-4`) | 2026-12-29 | [STEP_4_REPORT.md](STEP_4_REPORT.md) |
-| 5 | Complaints and jobs: full workflow | Complete (local; 26/26 tests pass) | 2026-12-29 | [STEP_5_REPORT.md](STEP_5_REPORT.md) |
-| 6 | Predictions and Admin overview | Pending | — | — |
+| 5 | Complaints and jobs: full workflow | Complete — verified on GitHub (`e8037f0`, tag `step-5`) | 2026-12-29 | [STEP_5_REPORT.md](STEP_5_REPORT.md) |
+| 6 | Predictions and Admin overview | Complete (local; 31/31 tests pass) | 2026-12-29 | [STEP_6_REPORT.md](STEP_6_REPORT.md) |
 | 7 | Citizen pages, phone layout, testing, deployment | Pending | — | — |

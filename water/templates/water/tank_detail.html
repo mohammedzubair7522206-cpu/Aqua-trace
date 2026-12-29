@@ -118,20 +118,74 @@
   </div>
 {% endif %}
 
+<div class="aq-card p-4 mb-4">
+  <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
+    <h2 class="h5 fw-bold mb-0">Predictions &amp; shortage risk</h2>
+    <span class="badge badge-simulated">Simulated — demonstrates the method, not real demand</span>
+  </div>
+  {% if predictions.has_data %}
+    <div class="row g-3 mb-3">
+      <div class="col-6 col-md-3">
+        <div class="p-3 bg-light rounded h-100">
+          <div class="small text-muted">Hours to empty</div>
+          <div class="h5 fw-bold mb-0">{{ predictions.hours_to_empty_text }}</div>
+          <div class="small text-muted mt-1">Method: volume &divide; last-hour avg net outflow</div>
+        </div>
+      </div>
+      <div class="col-6 col-md-3">
+        <div class="p-3 bg-light rounded h-100">
+          <div class="small text-muted">Next day demand{% if predictions.target_date %} ({{ predictions.target_date|date:"D" }}){% endif %}</div>
+          <div class="h5 fw-bold mb-0">
+            {% if predictions.next_day_demand is not None %}{{ predictions.next_day_demand|floatformat:0 }} L{% else %}No data{% endif %}
+          </div>
+          <div class="small text-muted mt-1">Method: 4-week same-weekday average</div>
+        </div>
+      </div>
+      <div class="col-6 col-md-3">
+        <div class="p-3 bg-light rounded h-100">
+          <div class="small text-muted">Forecast error (7-day avg)</div>
+          <div class="h5 fw-bold mb-0">
+            {% if predictions.forecast_error_pct is not None %}{{ predictions.forecast_error_pct }}%{% else %}No data{% endif %}
+          </div>
+          <div class="small text-muted mt-1">Mean |actual &minus; forecast| &divide; actual</div>
+        </div>
+      </div>
+      <div class="col-6 col-md-3">
+        <div class="p-3 bg-light rounded h-100">
+          <div class="small text-muted">Shortage risk</div>
+          <div class="h5 fw-bold mb-0">
+            {% if predictions.shortage_risk == "Critical" %}
+              <span class="text-danger">Critical</span>
+            {% elif predictions.shortage_risk == "High" %}
+              <span class="text-warning">High</span>
+            {% elif predictions.shortage_risk == "Moderate" %}
+              <span class="text-primary">Moderate</span>
+            {% else %}
+              <span class="text-success">{{ predictions.shortage_risk }}</span>
+            {% endif %}
+          </div>
+          <div class="small text-muted mt-1">
+            Next window demand: {% if predictions.next_window_demand is not None %}{{ predictions.next_window_demand|floatformat:0 }} L{% else %}—{% endif %}
+          </div>
+        </div>
+      </div>
+    </div>
+  {% else %}
+    <p class="text-muted small mb-0">No readings yet to compute forecasts.</p>
+  {% endif %}
+</div>
+
 <div class="aq-card p-4">
   <h2 class="h6 fw-bold mb-2">Daily supply windows (Assumed)</h2>
   {% if windows %}
-    <ul class="mb-3">
+    <ul class="mb-0">
       {% for w in windows %}
         <li>{{ w.start_time|time:"H:i" }} – {{ w.end_time|time:"H:i" }}</li>
       {% endfor %}
     </ul>
   {% else %}
-    <p class="text-muted small">No supply windows defined.</p>
+    <p class="text-muted small mb-0">No supply windows defined.</p>
   {% endif %}
-  <p class="text-muted small mb-0">
-    Predictions (hours to empty, next-day demand, and shortage risk) will be added in Step 6.
-  </p>
 </div>
 
 {{ chart_series|json_script:"tank-chart-series" }}

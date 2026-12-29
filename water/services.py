@@ -434,3 +434,234 @@ def generate_complaint_code():
 def normalize_phone(phone):
     """Strip spaces, dashes, and parentheses for consistent phone matching."""
     return "".join(ch for ch in str(phone or "") if ch.isdigit())
+
+
+def calculate_hours_to_empty(tank):
+    """Return (hours_float_or_None, display_text) using the last 1 hour of readings.
+
+    Rule: stored volume ÷ average net outflow per hour over the last hour.
+    Show "Not emptying" if average net outflow per hour is zero or less.
+    """
+    latest = tank.readings.order_by("-time").first()
+    if not latest:
+        return None, "No data"
+
+    one_hour_ago = latest.time - timedelta(hours=1)
+    recent = list(tank.readings.filter(time__gte=one_hour_ago, time__lte=latest.time).order_by("time"))
+    if not recent:
+        return None, "No data"
+
+    # Each reading represents a 15-minute slot (0.25 hours).
+    # Net outflow per hour for a slot = (outflow - inflow) / 0.25 = (outflow - inflow) * 4.
+    net_outflow_rates_per_hr = [(r.outflow_litres - r.inflow_litres) * 4.0 for r in recent]
+    avg_net_per_hr = sum(net_outflow_rates_per_hr) / len(net_outflow_rates_per_hr)
+
+    if avg_net_per_hr <= 0:
+        return None, "Not emptying"
+
+    hours = round(latest.volume_litres / avg_net_per_hr, 1)
+    return hours, f"{hours} hours"
+
+
+def _daily_outflows_by_date(tank, start_date, end_date):
+    """Return dict mapping local date -> total outflow litres."""
+    totals = {}
+    qs = tank.readings.filter(
+        time__date__gte=start_date,
+        time__date__lte=end_date,
+    ).values_list("time", "outflow_litres")
+    for dt, outflow in qs:
+        local_date = timezone.localtime(dt).date()
+        totals[local_date] = totals.get(local_date, 0.0) + float(outflow)
+    return totals
+
+
+def calculate_weekday_forecast(tank, target_date, daily_totals=None):
+    """Average daily outflow on target_date's weekday over the previous 4 weeks."""
+    candidate_dates = [target_date - timedelta(days=7 * i) for i in range(1, 5)]
+    if daily_totals is None:
+        daily_totals = _daily_outflows_by_date(tank, candidate_dates[-1], candidate_dates[0])
+
+    samples = [daily_totals[d] for d in candidate_dates if d in daily_totals]
+    if not samples:
+        return None
+    return round(sum(samples) / len(samples), 1)
+
+
+def calculate_forecast_error_pct(tank, latest_date=None):
+    """Average percentage difference between forecast and actual over the last 7 days."""
+    if latest_date is None:
+        latest = tank.readings.order_by("-time").first()
+        if not latest:
+            return None
+        latest_date = timezone.localtime(latest.time).date()
+
+    # Load 35 days back so every day in the last 7 days can look back 4 weeks.
+    start_date = latest_date - timedelta(days=35)
+    daily_totals = _daily_outflows_by_date(tank, start_date, latest_date)
+
+    pct_errors = []
+    for offset in range(1, 8):
+        day = latest_date - timedelta(days=offset)
+        actual = daily_totals.get(day)
+        if actual is None or actual <= 0:
+            continue
+        forecast = calculate_weekday_forecast(tank, day, daily_totals=daily_totals)
+        if forecast is None:
+            continue
+        pct_errors.append(abs(actual - forecast) / actual * 100.0)
+
+    if not pct_errors:
+        return None
+    return round(sum(pct_errors) / len(pct_errors), 1)
+
+
+def calculate_shortage_risk(level_percent, stored_litres, predicted_daily_demand, setting=None):
+    """Classify shortage risk using next window demand = predicted daily demand ÷ 2.
+
+    Rules from specification:
+    - Critical: <= 20% and stored water < next window demand
+    - High: stored water < next window demand
+    - Moderate: <= 50%
+    - Low: otherwise
+    """
+    if setting is None:
+        setting = get_settings()
+    if level_percent is None or stored_litres is None or predicted_daily_demand is None:
+        return "No data", None
+
+    next_window_demand = round(float(predicted_daily_demand) / 2.0, 1)
+    if level_percent <= setting.low_water_critical_pct and stored_litres < next_window_demand:
+        return "Critical", next_window_demand
+    if stored_litres < next_window_demand:
+        return "High", next_window_demand
+    if level_percent <= setting.low_water_warning_pct:
+        return "Moderate", next_window_demand
+    return "Low", next_window_demand
+
+
+def get_tank_predictions(tank, setting=None):
+    """Bundle all Step 6 predictions, methods, and error metric for a tank."""
+    if setting is None:
+        setting = get_settings()
+    latest = tank.readings.order_by("-time").first()
+    if not latest:
+        return {
+            "has_data": False,
+            "hours_to_empty_text": "No data",
+            "next_day_demand": None,
+            "forecast_error_pct": None,
+            "next_window_demand": None,
+            "shortage_risk": "No data",
+            "target_date": None,
+        }
+
+    local_date = timezone.localtime(latest.time).date()
+    target_date = local_date + timedelta(days=1)
+    hours_val, hours_text = calculate_hours_to_empty(tank)
+    next_day_demand = calculate_weekday_forecast(tank, target_date)
+    forecast_error = calculate_forecast_error_pct(tank, latest_date=local_date)
+    shortage_risk, next_window_demand = calculate_shortage_risk(
+        latest.level_percent,
+        latest.volume_litres,
+        next_day_demand,
+        setting=setting,
+    )
+    return {
+        "has_data": True,
+        "hours_to_empty_value": hours_val,
+        "hours_to_empty_text": hours_text,
+        "next_day_demand": next_day_demand,
+        "forecast_error_pct": forecast_error,
+        "next_window_demand": next_window_demand,
+        "shortage_risk": shortage_risk,
+        "target_date": target_date,
+    }
+
+
+def get_admin_city_charts():
+    """Calculate Admin city-wide Chart.js datasets directly from SQLite."""
+    from .models import Zone
+
+    latest_reading = TankReading.objects.order_by("-time").first()
+    if latest_reading:
+        end_date = timezone.localtime(latest_reading.time).date()
+    else:
+        end_date = timezone.localdate()
+
+    # 1. Supply vs consumption (inflow vs outflow) over the last 7 days (in ML)
+    day_labels = []
+    supply_ml = []
+    consumption_ml = []
+    start_date = end_date - timedelta(days=6)
+    in_by_day = {}
+    out_by_day = {}
+    for dt, infl, outfl in TankReading.objects.filter(
+        time__date__gte=start_date, time__date__lte=end_date
+    ).values_list("time", "inflow_litres", "outflow_litres"):
+        d = timezone.localtime(dt).date()
+        in_by_day[d] = in_by_day.get(d, 0.0) + float(infl)
+        out_by_day[d] = out_by_day.get(d, 0.0) + float(outfl)
+
+    for i in range(6, -1, -1):
+        d = end_date - timedelta(days=i)
+        day_labels.append(d.strftime("%b %d"))
+        supply_ml.append(round(in_by_day.get(d, 0.0) / 1_000_000, 2))
+        consumption_ml.append(round(out_by_day.get(d, 0.0) / 1_000_000, 2))
+
+    # 2. Unexplained losses by zone over the last 24h (in litres, floored at 0)
+    zone_labels = []
+    zone_losses = []
+    for zone in Zone.objects.prefetch_related("tanks").all():
+        zone_loss = 0.0
+        for tank in zone.tanks.all():
+            latest = tank.readings.order_by("-time").first()
+            if not latest:
+                continue
+            cutoff = latest.time - timedelta(hours=24)
+            rows = list(tank.readings.filter(time__gte=cutoff, time__lte=latest.time).order_by("time"))
+            if len(rows) < 2:
+                continue
+            prev_before = tank.readings.filter(time__lt=rows[0].time).order_by("-time").first()
+            if prev_before:
+                vol_change = latest.volume_litres - prev_before.volume_litres
+                flow_in = sum(r.inflow_litres for r in rows)
+                flow_out = sum(r.outflow_litres for r in rows)
+            else:
+                vol_change = latest.volume_litres - rows[0].volume_litres
+                flow_in = sum(r.inflow_litres for r in rows[1:])
+                flow_out = sum(r.outflow_litres for r in rows[1:])
+            loss = flow_in - flow_out - vol_change
+            if loss > 0:
+                zone_loss += loss
+        zone_labels.append(zone.name)
+        zone_losses.append(round(zone_loss, 0))
+
+    # 3. Complaint trend over the last 7 days (real DB dates up to today)
+    today = timezone.localdate()
+    c_labels = []
+    c_counts = []
+    c_by_day = {}
+    for dt in Complaint.objects.filter(created__date__gte=today - timedelta(days=6)).values_list("created", flat=True):
+        d = timezone.localtime(dt).date()
+        c_by_day[d] = c_by_day.get(d, 0) + 1
+    for i in range(6, -1, -1):
+        d = today - timedelta(days=i)
+        c_labels.append(d.strftime("%b %d"))
+        c_counts.append(c_by_day.get(d, 0))
+
+    return {
+        "supply_consumption": {
+            "labels": day_labels,
+            "supply_ml": supply_ml,
+            "consumption_ml": consumption_ml,
+        },
+        "losses_by_zone": {
+            "labels": zone_labels,
+            "losses_litres": zone_losses,
+        },
+        "complaint_trend": {
+            "labels": c_labels,
+            "counts": c_counts,
+        },
+    }

@@ -15,10 +15,12 @@ from .services import (
     calculate_source_percent_full,
     evaluate_alerts_for_all_tanks,
     generate_complaint_code,
+    get_admin_city_charts,
     get_complaint_priority_and_due,
     get_dashboard_url_for_user,
     get_settings,
     get_tank_chart_series,
+    get_tank_predictions,
     get_tank_status,
     get_tank_summary,
     get_user_profile,
@@ -259,8 +261,21 @@ def staff_logout(request):
 
 @role_required("admin")
 def admin_control(request):
-    """Admin city overview with fault switch controls and alert evaluator."""
+    """Admin city overview with overdue work, fault switches, and Chart.js city graphs."""
     zones = Zone.objects.prefetch_related("tanks").all()
+    now = timezone.now()
+    overdue_complaints = (
+        Complaint.objects.exclude(status__in=["closed", "rejected"])
+        .filter(due__lt=now)
+        .select_related("tank", "tank__zone")
+        .order_by("due")
+    )
+    overdue_jobs = (
+        Job.objects.exclude(status="done")
+        .filter(due__lt=now)
+        .select_related("technician", "complaint__tank", "alert__tank")
+        .order_by("due")
+    )
     counts = {
         "zones": zones.count(),
         "tanks": Tank.objects.filter(active=True).count(),
@@ -269,8 +284,10 @@ def admin_control(request):
         "open_alerts": Alert.objects.filter(status__in=["open", "assigned"]).count(),
         "open_complaints": Complaint.objects.exclude(status__in=["closed", "rejected"]).count(),
         "open_jobs": Job.objects.exclude(status="done").count(),
+        "overdue_total": overdue_complaints.count() + overdue_jobs.count(),
     }
     recent_alerts = Alert.objects.select_related("tank", "tank__zone").order_by("-created")[:15]
+    city_charts = get_admin_city_charts()
     return render(
         request,
         "water/control.html",
@@ -279,6 +296,9 @@ def admin_control(request):
             "counts": counts,
             "fault_choices": Tank.FaultType.choices,
             "recent_alerts": recent_alerts,
+            "overdue_complaints": overdue_complaints,
+            "overdue_jobs": overdue_jobs,
+            "city_charts": city_charts,
         },
     )
 
@@ -566,6 +586,7 @@ def tank_detail(request, tank_id):
     status = get_tank_status(latest.level_percent) if latest else "No data"
     windows = tank.supply_windows.all()
     chart_series = get_tank_chart_series(tank, hours=hours)
+    predictions = get_tank_predictions(tank)
 
     return render(
         request,
@@ -577,6 +598,7 @@ def tank_detail(request, tank_id):
             "windows": windows,
             "range_param": range_param,
             "chart_series": chart_series,
+            "predictions": predictions,
         },
     )
 
