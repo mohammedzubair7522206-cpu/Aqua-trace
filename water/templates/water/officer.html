@@ -44,7 +44,7 @@
 </div>
 
 <div class="row g-4 mb-4">
-  <div class="col-12 col-lg-5">
+  <div class="col-12 col-lg-4">
     <div class="aq-card p-3 h-100">
       <h2 class="h6 fw-bold mb-3">Status count by tank</h2>
       <div style="position: relative; height: 220px;">
@@ -52,43 +52,147 @@
       </div>
     </div>
   </div>
-  <div class="col-12 col-lg-7">
+  <div class="col-12 col-lg-8">
     <div class="aq-card p-3 h-100">
-      <h2 class="h6 fw-bold mb-2">Open alerts &amp; complaints</h2>
-      <div class="row g-3">
-        <div class="col-12 col-md-6">
-          <div class="small fw-semibold text-muted mb-1">Active alerts ({{ alerts|length }})</div>
-          {% if alerts %}
-            <ul class="list-group list-group-flush small">
+      <h2 class="h6 fw-bold mb-3">Active alerts ({{ alerts|length }})</h2>
+      {% if alerts %}
+        <div class="table-responsive">
+          <table class="table table-sm align-middle mb-0 small">
+            <thead>
+              <tr>
+                <th>Tank</th>
+                <th>Alert</th>
+                <th>Status</th>
+                <th>Actions</th>
+              </tr>
+            </thead>
+            <tbody>
               {% for a in alerts %}
-                <li class="list-group-item px-0 py-1 d-flex justify-content-between">
-                  <span>{{ a.tank.name }} — {{ a.get_type_display }}</span>
-                  <span class="badge bg-warning text-dark">{{ a.get_severity_display }}</span>
-                </li>
+                <tr>
+                  <td>
+                    <strong>{{ a.tank.name }}</strong>
+                    <div class="text-muted">{{ a.tank.zone.name }}</div>
+                  </td>
+                  <td>
+                    <span class="badge {% if a.severity == 'critical' %}bg-danger{% else %}bg-warning text-dark{% endif %}">{{ a.get_type_display }}</span>
+                    <div class="text-muted">{{ a.suggested_action }}</div>
+                  </td>
+                  <td>{{ a.get_status_display }}</td>
+                  <td>
+                    {% if a.status == "open" %}
+                      <form method="post" action="{% url 'officer_assign_alert' a.id %}" class="d-flex gap-1 mb-1">
+                        {% csrf_token %}
+                        <select name="technician" class="form-select form-select-sm" style="max-width: 170px;" required>
+                          <option value="">Technician...</option>
+                          {% for t in technicians %}
+                            {% if t.profile.zone_id == a.tank.zone_id %}
+                              <option value="{{ t.id }}">{{ t.username }}</option>
+                            {% endif %}
+                          {% endfor %}
+                        </select>
+                        <button type="submit" class="btn btn-aq-primary btn-sm">Assign</button>
+                      </form>
+                      <form method="post" action="{% url 'officer_dismiss_alert' a.id %}" class="d-flex gap-1">
+                        {% csrf_token %}
+                        <input type="text" name="reason" class="form-control form-control-sm" placeholder="Dismiss reason" style="max-width: 170px;" required>
+                        <button type="submit" class="btn btn-outline-secondary btn-sm">Dismiss</button>
+                      </form>
+                    {% else %}
+                      <span class="text-muted">Assigned to technician</span>
+                    {% endif %}
+                  </td>
+                </tr>
               {% endfor %}
-            </ul>
-          {% else %}
-            <p class="small text-muted mb-0">No active alerts. Automated alert rules arrive in Step 4.</p>
-          {% endif %}
+            </tbody>
+          </table>
         </div>
-        <div class="col-12 col-md-6">
-          <div class="small fw-semibold text-muted mb-1">Open complaints ({{ complaints|length }})</div>
-          {% if complaints %}
-            <ul class="list-group list-group-flush small">
-              {% for c in complaints %}
-                <li class="list-group-item px-0 py-1 d-flex justify-content-between">
-                  <span>{{ c.code }} — {{ c.get_category_display }}</span>
-                  <span class="badge bg-info text-dark">{{ c.get_status_display }}</span>
-                </li>
-              {% endfor %}
-            </ul>
-          {% else %}
-            <p class="small text-muted mb-0">No open complaints. Citizen complaint workflow arrives in Step 5.</p>
-          {% endif %}
-        </div>
-      </div>
+      {% else %}
+        <p class="small text-muted mb-0">No active alerts in this zone.</p>
+      {% endif %}
     </div>
   </div>
+</div>
+
+<div class="aq-card p-3 mb-4">
+  <h2 class="h6 fw-bold mb-3">Open complaints ({{ complaints|length }}) <span class="badge bg-info text-dark ms-1">Demo</span></h2>
+  {% if complaints %}
+    <div class="table-responsive">
+      <table class="table table-sm align-middle mb-0 small">
+        <thead>
+          <tr>
+            <th>Code</th>
+            <th>Tank / Category</th>
+            <th>Status</th>
+            <th>Due</th>
+            <th>Workflow action</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for c in complaints %}
+            <tr>
+              <td><strong>{{ c.code }}</strong></td>
+              <td>
+                <strong>{{ c.tank.name }}</strong> &middot; {{ c.get_category_display }}
+                <div class="text-muted">{{ c.description|truncatechars:70 }}</div>
+              </td>
+              <td><span class="badge bg-primary">{{ c.get_status_display }}</span></td>
+              <td>{{ c.due|date:"m-d H:i" }}</td>
+              <td>
+                {% if c.status == "new" %}
+                  <div class="d-flex flex-wrap gap-1">
+                    <form method="post" action="{% url 'officer_complaint_action' c.id %}" class="m-0">
+                      {% csrf_token %}
+                      <input type="hidden" name="action" value="verify">
+                      <button type="submit" class="btn btn-success btn-sm">Verify</button>
+                    </form>
+                    <form method="post" action="{% url 'officer_complaint_action' c.id %}" class="d-flex gap-1 m-0">
+                      {% csrf_token %}
+                      <input type="hidden" name="action" value="reject">
+                      <input type="text" name="reason" class="form-control form-control-sm" placeholder="Reject reason" style="max-width: 140px;" required>
+                      <button type="submit" class="btn btn-outline-danger btn-sm">Reject</button>
+                    </form>
+                  </div>
+                {% elif c.status == "verified" or c.status == "reopened" %}
+                  <form method="post" action="{% url 'officer_assign_complaint' c.id %}" class="d-flex gap-1 m-0">
+                    {% csrf_token %}
+                    <select name="technician" class="form-select form-select-sm" style="max-width: 165px;" required>
+                      <option value="">Technician...</option>
+                      {% for t in technicians %}
+                        {% if t.profile.zone_id == c.tank.zone_id %}
+                          <option value="{{ t.id }}">{{ t.username }}</option>
+                        {% endif %}
+                      {% endfor %}
+                    </select>
+                    <button type="submit" class="btn btn-aq-primary btn-sm">Assign job</button>
+                  </form>
+                {% elif c.status == "fixed" %}
+                  <form method="post" action="{% url 'officer_complaint_action' c.id %}" class="m-0">
+                    {% csrf_token %}
+                    <input type="hidden" name="action" value="verify_fix">
+                    <button type="submit" class="btn btn-success btn-sm">Verify fix</button>
+                  </form>
+                {% elif c.status == "fix_verified" %}
+                  {% if c.fix_verified_at and c.fix_verified_at <= no_reply_cutoff %}
+                    <form method="post" action="{% url 'officer_complaint_action' c.id %}" class="m-0">
+                      {% csrf_token %}
+                      <input type="hidden" name="action" value="close_no_reply">
+                      <button type="submit" class="btn btn-secondary btn-sm">Close (48h no reply)</button>
+                    </form>
+                  {% else %}
+                    <span class="text-muted">Waiting for citizen reply</span>
+                  {% endif %}
+                {% else %}
+                  <span class="text-muted">With technician</span>
+                {% endif %}
+              </td>
+            </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  {% else %}
+    <p class="small text-muted mb-0">No open complaints in this zone.</p>
+  {% endif %}
 </div>
 
 <div class="row g-3">

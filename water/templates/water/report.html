@@ -12,12 +12,82 @@
 {% endblock %}
 
 {% block content %}
-<div class="aq-card p-4">
-  <h1 class="h3 fw-bold mb-2">Report a water issue</h1>
-  <span class="badge badge-unverified mb-3">Coming in Step 5 (Complaints &amp; Jobs)</span>
-  <p class="text-muted mb-0">
-    This page is registered and protected in Step 1. In Step 5, citizens will be able to submit a demo complaint here
-    and receive a tracking code such as <code>AQ-000001</code>.
-  </p>
+<div class="row justify-content-center">
+  <div class="col-12 col-lg-8">
+    <div class="aq-card p-4">
+      <div class="d-flex justify-content-between align-items-start gap-2 mb-2">
+        <h1 class="h3 fw-bold mb-0">Report a water issue</h1>
+        <span class="badge bg-info text-dark">Demo</span>
+      </div>
+      <p class="text-muted small mb-4">
+        No login required. You will receive a complaint ID to track progress using your phone number.
+      </p>
+
+      {% if created_complaint %}
+        <div class="alert alert-success" role="alert">
+          <h2 class="h6 fw-bold mb-1">Demo complaint submitted</h2>
+          <p class="mb-2">
+            Your tracking ID is <strong class="fs-5">{{ created_complaint.code }}</strong>.
+            Save this ID and your phone number to check status later.
+          </p>
+          <p class="small mb-2">
+            Target response time: <strong>{{ created_complaint.due|date:"Y-m-d H:i" }}</strong>
+            ({{ created_complaint.get_priority_display }}).
+          </p>
+          <a href="{% url 'track' %}?code={{ created_complaint.code }}&phone={{ created_complaint.phone }}" class="btn btn-success btn-sm">
+            Track this complaint
+          </a>
+        </div>
+      {% endif %}
+
+      {% if error_message %}
+        <div class="alert alert-danger py-2 small" role="alert">{{ error_message }}</div>
+      {% endif %}
+
+      <form method="post" action="{% url 'report' %}">
+        {% csrf_token %}
+        <div class="row g-3">
+          <div class="col-12 col-md-6">
+            <label for="id_tank" class="form-label small fw-semibold">Tank area</label>
+            <select name="tank" id="id_tank" class="form-select" required>
+              <option value="">Choose a tank area...</option>
+              {% for tank in tanks %}
+                <option value="{{ tank.id }}">{{ tank.zone.name }} — {{ tank.name }}</option>
+              {% endfor %}
+            </select>
+          </div>
+          <div class="col-12 col-md-6">
+            <label for="id_category" class="form-label small fw-semibold">Issue category</label>
+            <select name="category" id="id_category" class="form-select" required>
+              <option value="">Choose a category...</option>
+              {% for value, label in categories %}
+                <option value="{{ value }}">{{ label }}</option>
+              {% endfor %}
+            </select>
+          </div>
+          <div class="col-12 col-md-6">
+            <label for="id_citizen_name" class="form-label small fw-semibold">Your name</label>
+            <input type="text" name="citizen_name" id="id_citizen_name" class="form-control" required placeholder="e.g. Ayesha Khan">
+          </div>
+          <div class="col-12 col-md-6">
+            <label for="id_phone" class="form-label small fw-semibold">Phone number</label>
+            <input type="tel" name="phone" id="id_phone" class="form-control" required placeholder="10-digit demo number">
+            <div class="form-text">Used together with your ID to track progress.</div>
+          </div>
+          <div class="col-12">
+            <label for="id_address" class="form-label small fw-semibold">Street / locality address</label>
+            <input type="text" name="address" id="id_address" class="form-control" required placeholder="House/lane near landmark">
+          </div>
+          <div class="col-12">
+            <label for="id_description" class="form-label small fw-semibold">Describe the issue</label>
+            <textarea name="description" id="id_description" rows="3" class="form-control" required placeholder="Tell us what you observed"></textarea>
+          </div>
+          <div class="col-12">
+            <button type="submit" class="btn btn-aq-primary w-100">Submit demo complaint</button>
+          </div>
+        </div>
+      </form>
+    </div>
+  </div>
 </div>
 {% endblock %}

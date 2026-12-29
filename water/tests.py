@@ -12,7 +12,7 @@ from django.core.management import call_command
 from django.test import TestCase
 from django.utils import timezone
 
-from water.models import ActivityLog, Alert, Profile, SourceReading, SupplyWindow, Tank, TankReading, Zone
+from water.models import ActivityLog, Alert, Complaint, Job, Profile, SourceReading, SupplyWindow, Tank, TankReading, Zone
 from water.services import (
     calculate_level_percent,
     calculate_people_served,
@@ -426,3 +426,174 @@ class Step4AlertsAndFaultsTests(TestCase):
         tank.refresh_from_db()
         self.assertEqual(tank.active_fault, "leak")
         self.assertTrue(ActivityLog.objects.filter(action="set_tank_fault", new_value="leak").exists())
+
+
+class Step5ComplaintsAndJobsTests(TestCase):
+    @classmethod
+    def setUpTestData(cls):
+        with patch.dict(os.environ, {"AQUATRACE_DEMO_PASSWORD": TEST_DEMO_PASSWORD}):
+            call_command("seed", stdout=StringIO())
+
+    def test_complaint_full_workflow_report_to_closed(self):
+        tank = Tank.objects.filter(zone__name="Serilingampally").first()
+        tech = get_user_model().objects.get(username="tech_serilingampally")
+
+        # 1. Citizen submits complaint (no login)
+        resp = self.client.post(
+            "/report/",
+            {
+                "tank": tank.id,
+                "category": "no_water",
+                "citizen_name": "Demo Citizen",
+                "phone": "9876543210",
+                "address": "Lane 3, Miyapur",
+                "description": "No water since morning",
+            },
+        )
+        self.assertEqual(resp.status_code, 200)
+        complaint = Complaint.objects.get()
+        self.assertEqual(complaint.code, "AQ-000001")
+        self.assertEqual(complaint.status, "new")
+        self.assertEqual(complaint.priority, "high")
+
+        # Privacy check: wrong phone cannot track
+        bad_track = self.client.get(f"/track/?code={complaint.code}&phone=0000000000")
+        self.assertContains(bad_track, "No matching complaint found")
+
+        # 2. Officer verifies and assigns to same-zone technician
+        self.client.login(username="officer_serilingampally", password=TEST_DEMO_PASSWORD)
+        self.client.post(f"/officer/complaints/{complaint.id}/action/", {"action": "verify"})
+        complaint.refresh_from_db()
+        self.assertEqual(complaint.status, "verified")
+
+        self.client.post(f"/officer/complaints/{complaint.id}/assign/", {"technician": tech.id})
+        complaint.refresh_from_db()
+        self.assertEqual(complaint.status, "assigned")
+        job = Job.objects.get(complaint=complaint)
+        self.client.logout()
+
+        # 3. Technician starts and completes the job
+        self.client.login(username="tech_serilingampally", password=TEST_DEMO_PASSWORD)
+        self.client.post(f"/jobs/{job.id}/update/", {"action": "start"})
+        complaint.refresh_from_db()
+        self.assertEqual(complaint.status, "in_progress")
+
+        self.client.post(
+            f"/jobs/{job.id}/update/",
+            {"action": "complete", "result_note": "Opened main line valve and restored supply."},
+        )
+        job.refresh_from_db()
+        complaint.refresh_from_db()
+        self.assertEqual(job.status, "done")
+        self.assertEqual(complaint.status, "fixed")
+        self.client.logout()
+
+        # 4. Officer verifies fix
+        self.client.login(username="officer_serilingampally", password=TEST_DEMO_PASSWORD)
+        self.client.post(f"/officer/complaints/{complaint.id}/action/", {"action": "verify_fix"})
+        complaint.refresh_from_db()
+        self.assertEqual(complaint.status, "fix_verified")
+        self.client.logout()
+
+        # 5. Citizen confirms on /track/ -> Closed (and never sees staff username)
+        track_resp = self.client.get(f"/track/?code={complaint.code}&phone=9876543210")
+        self.assertContains(track_resp, "Please confirm the fix")
+        self.assertNotContains(track_resp, "tech_serilingampally")
+
+        self.client.post(
+            "/track/confirm/",
+            {"code": complaint.code, "phone": "9876543210", "decision": "confirm"},
+        )
+        complaint.refresh_from_db()
+        self.assertEqual(complaint.status, "closed")
+
+    def test_complaint_can_be_reopened_and_reassigned(self):
+        tank = Tank.objects.filter(zone__name="Alwal").first()
+        tech = get_user_model().objects.get(username="tech_alwal")
+        complaint = Complaint.objects.create(
+            code="AQ-000010",
+            tank=tank,
+            category="low_pressure",
+            description="Pressure still weak",
+            address="Main Road, Alwal",
+            citizen_name="Another Citizen",
+            phone="9123456789",
+            priority="normal",
+            status="fix_verified",
+            fix_verified_at=timezone.now(),
+        )
+
+        self.client.post(
+            "/track/confirm/",
+            {"code": complaint.code, "phone": "9123456789", "decision": "reopen"},
+        )
+        complaint.refresh_from_db()
+        self.assertEqual(complaint.status, "reopened")
+
+        self.client.login(username="officer_alwal", password=TEST_DEMO_PASSWORD)
+        self.client.post(f"/officer/complaints/{complaint.id}/assign/", {"technician": tech.id})
+        complaint.refresh_from_db()
+        self.assertEqual(complaint.status, "assigned")
+
+    def test_officer_can_reject_new_complaint_with_reason(self):
+        tank = Tank.objects.filter(zone__name="Quthbullapur").first()
+        complaint = Complaint.objects.create(
+            code="AQ-000020",
+            tank=tank,
+            category="other",
+            description="Test duplicate",
+            address="Chintal",
+            citizen_name="Demo",
+            phone="9000000001",
+            status="new",
+        )
+        self.client.login(username="officer_quthbullapur", password=TEST_DEMO_PASSWORD)
+        self.client.post(
+            f"/officer/complaints/{complaint.id}/action/",
+            {"action": "reject", "reason": "Duplicate entry"},
+        )
+        complaint.refresh_from_db()
+        self.assertEqual(complaint.status, "rejected")
+        self.assertEqual(complaint.reject_reason, "Duplicate entry")
+
+    def test_completing_alert_job_clears_tank_fault_and_blocks_other_tech(self):
+        tank = Tank.objects.filter(zone__name="Alwal").first()
+        tank.active_fault = "leak"
+        tank.save(update_fields=["active_fault"])
+
+        alert = Alert.objects.create(
+            tank=tank,
+            type="leak",
+            severity="critical",
+            status="open",
+            message="Test leak",
+            suggested_action="Inspect tank and meters",
+        )
+        tech = get_user_model().objects.get(username="tech_alwal")
+
+        self.client.login(username="officer_alwal", password=TEST_DEMO_PASSWORD)
+        self.client.post(f"/officer/alerts/{alert.id}/assign/", {"technician": tech.id})
+        alert.refresh_from_db()
+        self.assertEqual(alert.status, "assigned")
+        job = Job.objects.get(alert=alert)
+        self.client.logout()
+
+        # Different technician must get HTTP 403
+        self.client.login(username="tech_quthbullapur", password=TEST_DEMO_PASSWORD)
+        resp = self.client.post(
+            f"/jobs/{job.id}/update/",
+            {"action": "complete", "result_note": "Trying wrong job"},
+        )
+        self.assertEqual(resp.status_code, 403)
+        self.client.logout()
+
+        # Assigned technician completes job -> alert resolved & tank fault cleared
+        self.client.login(username="tech_alwal", password=TEST_DEMO_PASSWORD)
+        self.client.post(
+            f"/jobs/{job.id}/update/",
+            {"action": "complete", "result_note": "Sealed valve leak."},
+        )
+        alert.refresh_from_db()
+        tank.refresh_from_db()
+        self.assertEqual(alert.status, "resolved")
+        self.assertEqual(tank.active_fault, "none")

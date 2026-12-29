@@ -12,12 +12,90 @@
 {% endblock %}
 
 {% block content %}
-<div class="aq-card p-4">
-  <h1 class="h3 fw-bold mb-2">Track your complaint</h1>
-  <span class="badge badge-unverified mb-3">Coming in Step 5 (Complaints &amp; Jobs)</span>
-  <p class="text-muted mb-0">
-    In Step 5, citizens will track a complaint using its ID (e.g. <code>AQ-000001</code>) and phone number,
-    and confirm or reopen a verified fix.
-  </p>
+<div class="row justify-content-center">
+  <div class="col-12 col-lg-8">
+    <div class="aq-card p-4 mb-4">
+      <div class="d-flex justify-content-between align-items-start gap-2 mb-2">
+        <h1 class="h3 fw-bold mb-0">Track your complaint</h1>
+        <span class="badge bg-info text-dark">Demo</span>
+      </div>
+      <p class="text-muted small mb-3">
+        Enter both your complaint ID (for example <code>AQ-000001</code>) and the phone number used when submitting.
+      </p>
+
+      {% if error_message %}
+        <div class="alert alert-danger py-2 small" role="alert">{{ error_message }}</div>
+      {% endif %}
+
+      <form method="get" action="{% url 'track' %}" class="row g-2 align-items-end">
+        <div class="col-12 col-sm-5">
+          <label for="id_code" class="form-label small fw-semibold">Complaint ID</label>
+          <input type="text" name="code" id="id_code" class="form-control" value="{{ code_input }}" placeholder="AQ-000001" required>
+        </div>
+        <div class="col-12 col-sm-5">
+          <label for="id_phone" class="form-label small fw-semibold">Phone number</label>
+          <input type="tel" name="phone" id="id_phone" class="form-control" value="{{ phone_input }}" placeholder="10-digit number" required>
+        </div>
+        <div class="col-12 col-sm-2 d-grid">
+          <button type="submit" class="btn btn-aq-primary">Track</button>
+        </div>
+      </form>
+    </div>
+
+    {% if complaint %}
+      <div class="aq-card p-4">
+        <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
+          <div>
+            <h2 class="h5 fw-bold mb-0">{{ complaint.code }} — {{ complaint.get_category_display }}</h2>
+            <div class="small text-muted">{{ complaint.tank.zone.name }} &middot; {{ complaint.tank.name }}</div>
+          </div>
+          <span class="badge bg-primary fs-6">{{ complaint.get_status_display }}</span>
+        </div>
+
+        <dl class="row small mb-0">
+          <dt class="col-sm-4 text-muted">Submitted</dt>
+          <dd class="col-sm-8">{{ complaint.created|date:"Y-m-d H:i" }}</dd>
+          <dt class="col-sm-4 text-muted">Target time</dt>
+          <dd class="col-sm-8">{{ complaint.due|date:"Y-m-d H:i" }} ({{ complaint.get_priority_display }})</dd>
+          <dt class="col-sm-4 text-muted">Description</dt>
+          <dd class="col-sm-8">{{ complaint.description }}</dd>
+          {% if complaint.status == "rejected" and complaint.reject_reason %}
+            <dt class="col-sm-4 text-muted">Rejection reason</dt>
+            <dd class="col-sm-8 text-danger">{{ complaint.reject_reason }}</dd>
+          {% endif %}
+          {% if complaint.resolution_note %}
+            <dt class="col-sm-4 text-muted">Fix update</dt>
+            <dd class="col-sm-8">{{ complaint.resolution_note }}</dd>
+          {% endif %}
+        </dl>
+
+        {% if complaint.status == "fix_verified" %}
+          <hr class="my-3">
+          <div class="p-3 bg-light rounded">
+            <h3 class="h6 fw-bold mb-2">Please confirm the fix</h3>
+            <p class="small text-muted mb-3">
+              The fix has been checked and marked ready. Confirm if the issue is solved, or reopen it if the problem continues.
+            </p>
+            <div class="d-flex flex-wrap gap-2">
+              <form method="post" action="{% url 'track_confirm' %}" class="m-0">
+                {% csrf_token %}
+                <input type="hidden" name="code" value="{{ complaint.code }}">
+                <input type="hidden" name="phone" value="{{ phone_input }}">
+                <input type="hidden" name="decision" value="confirm">
+                <button type="submit" class="btn btn-success btn-sm">Confirm &amp; close</button>
+              </form>
+              <form method="post" action="{% url 'track_confirm' %}" class="m-0">
+                {% csrf_token %}
+                <input type="hidden" name="code" value="{{ complaint.code }}">
+                <input type="hidden" name="phone" value="{{ phone_input }}">
+                <input type="hidden" name="decision" value="reopen">
+                <button type="submit" class="btn btn-outline-danger btn-sm">Issue not fixed — reopen</button>
+              </form>
+            </div>
+          </div>
+        {% endif %}
+      </div>
+    {% endif %}
+  </div>
 </div>
 {% endblock %}

@@ -8,7 +8,7 @@ from datetime import timedelta
 
 from django.utils import timezone
 
-from .models import ActivityLog, Alert, Setting, Tank, TankReading
+from .models import ActivityLog, Alert, Complaint, Job, Setting, Tank, TankReading
 
 
 def get_settings():
@@ -399,3 +399,38 @@ def evaluate_alerts_for_all_tanks(setting=None):
     for tank in Tank.objects.filter(active=True).prefetch_related("supply_windows"):
         created.extend(evaluate_alerts_for_tank(tank, setting=setting))
     return created
+
+
+URGENT_COMPLAINT_CATEGORIES = {
+    Complaint.Category.NO_WATER,
+    Complaint.Category.LEAKAGE,
+    Complaint.Category.TANK_OVERFLOW,
+    Complaint.Category.WATER_QUALITY,
+}
+
+
+def get_complaint_priority_and_due(category, created_at=None, setting=None):
+    """Return (priority, due_datetime) from Setting SLA rules (24h urgent, 48h standard)."""
+    if setting is None:
+        setting = get_settings()
+    if created_at is None:
+        created_at = timezone.now()
+    if category in URGENT_COMPLAINT_CATEGORIES:
+        return Complaint.Priority.HIGH, created_at + timedelta(hours=setting.urgent_sla_hours)
+    return Complaint.Priority.NORMAL, created_at + timedelta(hours=setting.standard_sla_hours)
+
+
+def generate_complaint_code():
+    """Generate the next sequential complaint tracking code, e.g. AQ-000001."""
+    last = Complaint.objects.order_by("-id").first()
+    next_num = (last.id + 1) if last else 1
+    code = f"AQ-{next_num:06d}"
+    while Complaint.objects.filter(code=code).exists():
+        next_num += 1
+        code = f"AQ-{next_num:06d}"
+    return code
+
+
+def normalize_phone(phone):
+    """Strip spaces, dashes, and parentheses for consistent phone matching."""
+    return "".join(ch for ch in str(phone or "") if ch.isdigit())

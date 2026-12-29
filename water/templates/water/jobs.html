@@ -11,20 +11,60 @@
   <div class="d-grid gap-3">
     {% for job in jobs %}
       <div class="aq-card p-3">
-        <div class="d-flex justify-content-between align-items-center mb-1">
-          <strong>Job #{{ job.id }}</strong>
-          <span class="badge bg-info text-dark">{{ job.get_status_display }}</span>
+        <div class="d-flex justify-content-between align-items-center mb-2">
+          <div>
+            <strong>Job #{{ job.id }}</strong>
+            {% if job.complaint %}
+              <span class="badge bg-light text-dark border ms-1">{{ job.complaint.code }}</span>
+            {% elif job.alert %}
+              <span class="badge bg-warning text-dark ms-1">Alert: {{ job.alert.get_type_display }}</span>
+            {% endif %}
+          </div>
+          <span class="badge {% if job.status == 'done' %}bg-success{% elif job.status == 'in_progress' %}bg-warning text-dark{% else %}bg-info text-dark{% endif %}">
+            {{ job.get_status_display }}
+          </span>
         </div>
-        <p class="small mb-1">{{ job.instructions }}</p>
+
+        {% if job.complaint %}
+          <p class="small mb-1"><strong>Place:</strong> {{ job.complaint.tank.name }} — {{ job.complaint.address }}</p>
+          <p class="small mb-1"><strong>Priority:</strong> {{ job.complaint.get_priority_display }}</p>
+        {% elif job.alert %}
+          <p class="small mb-1"><strong>Place:</strong> {{ job.alert.tank.name }}</p>
+        {% endif %}
+
+        <p class="small mb-2"><strong>Task:</strong> {{ job.instructions }}</p>
         {% if job.due %}
-          <div class="small text-muted">Due: {{ job.due|date:"Y-m-d H:i" }}</div>
+          <div class="small text-muted mb-2">Due: {{ job.due|date:"Y-m-d H:i" }}</div>
+        {% endif %}
+
+        {% if job.status == "assigned" %}
+          <form method="post" action="{% url 'technician_update_job' job.id %}" class="mb-2">
+            {% csrf_token %}
+            <input type="hidden" name="action" value="start">
+            <button type="submit" class="btn btn-outline-primary btn-sm w-100">Start job (In progress)</button>
+          </form>
+        {% endif %}
+
+        {% if job.status == "assigned" or job.status == "in_progress" %}
+          <form method="post" action="{% url 'technician_update_job' job.id %}" class="border-top pt-2 mt-2">
+            {% csrf_token %}
+            <input type="hidden" name="action" value="complete">
+            <label for="result_{{ job.id }}" class="form-label small fw-semibold mb-1">Result note (what you did)</label>
+            <textarea id="result_{{ job.id }}" name="result_note" rows="2" class="form-control form-control-sm mb-2" required placeholder="e.g. Repaired leak / closed inlet valve"></textarea>
+            <button type="submit" class="btn btn-success btn-sm w-100">Mark Done</button>
+          </form>
+        {% else %}
+          <div class="small text-success border-top pt-2 mt-2">
+            <strong>Completed:</strong> {{ job.completed|date:"Y-m-d H:i" }}<br>
+            <strong>Result:</strong> {{ job.result_note }}
+          </div>
         {% endif %}
       </div>
     {% endfor %}
   </div>
 {% else %}
   <div class="aq-card p-4">
-    <p class="mb-0 text-muted">You have no assigned jobs yet. Job assignment and result forms are added in Step 5.</p>
+    <p class="mb-0 text-muted">You have no assigned jobs right now.</p>
   </div>
 {% endif %}
 {% endblock %}
