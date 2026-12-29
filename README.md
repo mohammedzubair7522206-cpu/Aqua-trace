@@ -18,8 +18,14 @@ pip install -r requirements.txt
 # Copy .env.example to .env and fill in values if .env does not exist
 python manage.py migrate
 python manage.py seed
+python manage.py simulate --days 35
 python manage.py test water
 python manage.py runserver
+```
+
+To run the simulator continuously (adds one reading per tank every 15 minutes):
+```powershell
+python manage.py simulate --continuous --interval 900
 ```
 
 Open `http://127.0.0.1:8000/` in your browser.
@@ -33,3 +39,4 @@ All demo accounts use the password stored in `AQUATRACE_DEMO_PASSWORD` inside yo
 ## Documentation
 - [Build Progress](docs/PROGRESS.md)
 - [Step 1 Report](docs/STEP_1_REPORT.md)
+- [Step 2 Report](docs/STEP_2_REPORT.md)

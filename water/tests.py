@@ -1,14 +1,21 @@
 """Step 1 tests: seed idempotency, services rules, and role-based access control."""
 import os
+from datetime import datetime, time
 from io import StringIO
 from unittest.mock import patch
 
 from django.contrib.auth import get_user_model
 from django.core.management import call_command
 from django.test import TestCase
+from django.utils import timezone
 
-from water.models import Profile, SupplyWindow, Tank, Zone
-from water.services import calculate_level_percent, calculate_people_served, get_tank_status
+from water.models import Profile, SupplyWindow, Tank, TankReading, Zone
+from water.services import (
+    calculate_level_percent,
+    calculate_people_served,
+    compute_next_reading,
+    get_tank_status,
+)
 
 TEST_DEMO_PASSWORD = "TestOnly-StrongPassword-987!"
 
@@ -105,3 +112,59 @@ class Step1FoundationTests(TestCase):
             self.client.logout()
             resp = self.client.post("/login/", {"username": username, "password": TEST_DEMO_PASSWORD})
             self.assertRedirects(resp, expected_url, fetch_redirect_response=False)
+
+
+class Step2SimulatorTests(TestCase):
+    @classmethod
+    def setUpTestData(cls):
+        with patch.dict(os.environ, {"AQUATRACE_DEMO_PASSWORD": TEST_DEMO_PASSWORD}):
+            call_command("seed", stdout=StringIO())
+
+    def test_simulate_is_idempotent_and_covers_all_tanks(self):
+        # Run 3 days in tests for speed, and verify running twice creates 0 duplicates.
+        call_command("simulate", "--days", "3", "--seed", "42", stdout=StringIO())
+        first_count = TankReading.objects.count()
+        self.assertGreater(first_count, 0)
+
+        for tank in Tank.objects.all():
+            # 3 full days (3 * 96 = 288) plus today's slots so far.
+            self.assertGreaterEqual(tank.readings.count(), 3 * 96)
+
+        call_command("simulate", "--days", "3", "--seed", "42", stdout=StringIO())
+        second_count = TankReading.objects.count()
+        self.assertEqual(first_count, second_count)
+
+    def test_normal_readings_stay_between_20_and_95_percent(self):
+        call_command("simulate", "--days", "5", "--seed", "7", stdout=StringIO())
+        levels = list(TankReading.objects.values_list("level_percent", flat=True))
+        self.assertGreater(len(levels), 0)
+        self.assertGreaterEqual(min(levels), 20.0)
+        self.assertLessEqual(max(levels), 95.0)
+
+    def test_fault_switches_modify_readings(self):
+        tank = Tank.objects.first()
+        windows = list(tank.supply_windows.all())
+        tz = timezone.get_current_timezone()
+        # 10:00 is outside both 06:00-08:00 and 17:00-19:00 supply windows.
+        outside_dt = timezone.make_aware(datetime.combine(timezone.localdate(), time(10, 0)), tz)
+        start_vol = tank.capacity_litres * 0.75
+
+        tank.active_fault = "none"
+        normal = compute_next_reading(tank, outside_dt, start_vol, windows)
+
+        tank.active_fault = "overflow"
+        overflow = compute_next_reading(tank, outside_dt, start_vol, windows)
+        self.assertAlmostEqual(overflow.inflow_litres, normal.inflow_litres * 3, delta=0.05)
+
+        tank.active_fault = "no_supply"
+        no_supply = compute_next_reading(tank, outside_dt, start_vol, windows)
+        self.assertEqual(no_supply.inflow_litres, 0.0)
+
+        tank.active_fault = "off_hours"
+        off_hours = compute_next_reading(tank, outside_dt, start_vol, windows)
+        self.assertGreater(off_hours.outflow_litres, 0.0)
+
+        tank.active_fault = "leak"
+        leak = compute_next_reading(tank, outside_dt, start_vol, windows)
+        unexplained = leak.inflow_litres - leak.outflow_litres - (leak.volume_litres - start_vol)
+        self.assertAlmostEqual(unexplained, leak.inflow_litres * 0.10, delta=1.0)
