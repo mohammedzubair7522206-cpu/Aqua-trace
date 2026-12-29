@@ -1,0 +1,55 @@
+{% extends "water/base.html" %}
+{% block title %}Source Reservoirs — AquaTrace Hyderabad{% endblock %}
+
+{% block public_banner %}
+<div class="container mt-3">
+  <div class="alert aq-warning-banner mb-0" role="alert">
+    <strong>Important notice:</strong> AquaTrace is an independent project, not an HMWSSB service.
+    Complaints filed here do not reach the water board. For official water issues, call the HMWSSB helpline:
+    <a href="tel:155313" class="fw-bold text-dark">155313</a>.
+  </div>
+</div>
+{% endblock %}
+
+{% block content %}
+<div class="aq-card p-4">
+  <h1 class="h3 fw-bold mb-2">Six source reservoirs</h1>
+  <p class="text-muted">
+    Tracks Osman Sagar, Himayat Sagar, Singur, Manjeera, Akkampally, and Yellampally.
+    Data will be imported from the HMWSSB open data mirror CSV in Step 3.
+  </p>
+
+  {% if readings %}
+    <div class="table-responsive">
+      <table class="table table-sm align-middle mb-0">
+        <thead>
+          <tr>
+            <th>Reservoir</th>
+            <th>Date</th>
+            <th>Storage (TMC)</th>
+            <th>Capacity (TMC)</th>
+            <th>Drawl (MLD)</th>
+            <th>Origin</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for r in readings %}
+            <tr>
+              <td>{{ r.reservoir }}</td>
+              <td>{{ r.date }}</td>
+              <td>{{ r.storage_tmc|default:"No data" }}</td>
+              <td>{{ r.capacity_tmc|default:"No data" }}</td>
+              <td>{{ r.drawl_mld|default:"No data" }}</td>
+              <td><span class="badge bg-light text-dark border">{{ r.origin }}</span></td>
+            </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  {% else %}
+    <div class="alert alert-secondary mb-0">
+      <strong>No data</strong> — No source reservoir CSV has been imported yet. AquaTrace never shows made-up reservoir figures.
+    </div>
+  {% endif %}
+</div>
+{% endblock %}

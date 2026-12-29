@@ -1,0 +1,23 @@
+{% extends "water/base.html" %}
+{% block title %}Track Complaint — AquaTrace Hyderabad{% endblock %}
+
+{% block public_banner %}
+<div class="container mt-3">
+  <div class="alert aq-warning-banner mb-0" role="alert">
+    <strong>Important notice:</strong> AquaTrace is an independent project, not an HMWSSB service.
+    Complaints filed here do not reach the water board. For official water issues, call the HMWSSB helpline:
+    <a href="tel:155313" class="fw-bold text-dark">155313</a>.
+  </div>
+</div>
+{% endblock %}
+
+{% block content %}
+<div class="aq-card p-4">
+  <h1 class="h3 fw-bold mb-2">Track your complaint</h1>
+  <span class="badge badge-unverified mb-3">Coming in Step 5 (Complaints &amp; Jobs)</span>
+  <p class="text-muted mb-0">
+    In Step 5, citizens will track a complaint using its ID (e.g. <code>AQ-000001</code>) and phone number,
+    and confirm or reopen a verified fix.
+  </p>
+</div>
+{% endblock %}

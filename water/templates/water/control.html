@@ -1,0 +1,103 @@
+{% extends "water/base.html" %}
+{% block title %}City Overview (Admin) — AquaTrace Hyderabad{% endblock %}
+
+{% block content %}
+<div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-4">
+  <div>
+    <h1 class="h3 fw-bold mb-1">City overview</h1>
+    <p class="text-muted mb-0">Admin control screen &middot; Live counts from the SQLite database.</p>
+  </div>
+  <div class="d-flex gap-2">
+    <a href="{% url 'officer' %}" class="btn btn-outline-primary btn-sm">View all zones</a>
+    <a href="/admin/" class="btn btn-aq-primary btn-sm">Open Django Admin</a>
+  </div>
+</div>
+
+<div class="row g-3 mb-4">
+  <div class="col-6 col-md-3">
+    <div class="aq-card p-3">
+      <div class="small text-muted">Zones</div>
+      <div class="aq-stat-value">{{ counts.zones }}</div>
+    </div>
+  </div>
+  <div class="col-6 col-md-3">
+    <div class="aq-card p-3">
+      <div class="small text-muted">Active tanks</div>
+      <div class="aq-stat-value">{{ counts.tanks }}</div>
+    </div>
+  </div>
+  <div class="col-6 col-md-3">
+    <div class="aq-card p-3">
+      <div class="small text-muted">Staff profiles</div>
+      <div class="aq-stat-value">{{ counts.staff }}</div>
+    </div>
+  </div>
+  <div class="col-6 col-md-3">
+    <div class="aq-card p-3">
+      <div class="small text-muted">Tank readings</div>
+      <div class="aq-stat-value">{{ counts.readings }}</div>
+    </div>
+  </div>
+</div>
+
+<div class="row g-3 mb-4">
+  <div class="col-12 col-md-4">
+    <div class="aq-card p-3">
+      <div class="small text-muted">Open / assigned alerts</div>
+      <div class="aq-stat-value">{{ counts.open_alerts }}</div>
+    </div>
+  </div>
+  <div class="col-12 col-md-4">
+    <div class="aq-card p-3">
+      <div class="small text-muted">Open complaints</div>
+      <div class="aq-stat-value">{{ counts.open_complaints }}</div>
+    </div>
+  </div>
+  <div class="col-12 col-md-4">
+    <div class="aq-card p-3">
+      <div class="small text-muted">Open technician jobs</div>
+      <div class="aq-stat-value">{{ counts.open_jobs }}</div>
+    </div>
+  </div>
+</div>
+
+<div class="aq-card p-4">
+  <h2 class="h5 fw-bold mb-3">Zones and tanks</h2>
+  <div class="table-responsive">
+    <table class="table table-sm align-middle mb-0">
+      <thead>
+        <tr>
+          <th>Zone</th>
+          <th>Tank</th>
+          <th>Type</th>
+          <th>Capacity (ML)</th>
+          <th>People served <span class="badge badge-assumed">Assumed</span></th>
+          <th>Status</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for zone in zones %}
+          {% for tank in zone.tanks.all %}
+            <tr>
+              <td>{{ zone.name }}</td>
+              <td><a href="{% url 'tank_detail' tank.id %}">{{ tank.name }}</a></td>
+              <td>{{ tank.type }}</td>
+              <td>{{ tank.capacity_ml }}</td>
+              <td>{{ tank.people_served }}</td>
+              <td>
+                {% if tank.verified %}
+                  <span class="badge bg-success">Verified</span>
+                {% else %}
+                  <span class="badge badge-unverified">To be verified</span>
+                {% endif %}
+              </td>
+            </tr>
+          {% endfor %}
+        {% empty %}
+          <tr><td colspan="6" class="text-muted">No zones seeded yet.</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+{% endblock %}

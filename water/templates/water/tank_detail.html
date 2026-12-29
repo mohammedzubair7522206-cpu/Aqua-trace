@@ -1,0 +1,71 @@
+{% extends "water/base.html" %}
+{% block title %}{{ tank.name }} Detail — AquaTrace Hyderabad{% endblock %}
+
+{% block content %}
+<nav aria-label="breadcrumb" class="mb-3">
+  <ol class="breadcrumb small">
+    <li class="breadcrumb-item"><a href="{% url 'officer' %}">Zone Dashboard</a></li>
+    <li class="breadcrumb-item active" aria-current="page">{{ tank.name }}</li>
+  </ol>
+</nav>
+
+<div class="aq-card p-4 mb-4">
+  <div class="d-flex flex-wrap justify-content-between align-items-start gap-2">
+    <div>
+      <h1 class="h3 fw-bold mb-1">{{ tank.name }}</h1>
+      <p class="text-muted mb-0">
+        {{ tank.zone.name }} &middot; {{ tank.type }} &middot; {{ tank.capacity_ml }} ML ({{ tank.capacity_litres|floatformat:0 }} L)
+      </p>
+    </div>
+    <div>
+      {% if not tank.verified %}
+        <span class="badge badge-unverified">To be verified</span>
+      {% endif %}
+      <span class="badge badge-assumed">Assumed population &amp; schedule</span>
+    </div>
+  </div>
+
+  <div class="row g-3 mt-3">
+    <div class="col-6 col-md-3">
+      <div class="p-3 bg-light rounded">
+        <div class="small text-muted">Status</div>
+        <div class="h5 fw-bold mb-0">{{ status }}</div>
+      </div>
+    </div>
+    <div class="col-6 col-md-3">
+      <div class="p-3 bg-light rounded">
+        <div class="small text-muted">Level</div>
+        <div class="h5 fw-bold mb-0">{% if latest %}{{ latest.level_percent|floatformat:1 }}%{% else %}No data{% endif %}</div>
+      </div>
+    </div>
+    <div class="col-6 col-md-3">
+      <div class="p-3 bg-light rounded">
+        <div class="small text-muted">People served (Assumed)</div>
+        <div class="h5 fw-bold mb-0">{{ tank.people_served }}</div>
+      </div>
+    </div>
+    <div class="col-6 col-md-3">
+      <div class="p-3 bg-light rounded">
+        <div class="small text-muted">Demo fault switch</div>
+        <div class="h6 fw-bold mb-0">{{ tank.get_active_fault_display }}</div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<div class="aq-card p-4">
+  <h2 class="h6 fw-bold mb-2">Daily supply windows (Assumed)</h2>
+  {% if windows %}
+    <ul class="mb-3">
+      {% for w in windows %}
+        <li>{{ w.start_time|time:"H:i" }} – {{ w.end_time|time:"H:i" }}</li>
+      {% endfor %}
+    </ul>
+  {% else %}
+    <p class="text-muted small">No supply windows defined.</p>
+  {% endif %}
+  <p class="text-muted small mb-0">
+    Graphs for tank level, inflow vs outflow, and forecasts will be added in Step 3 and Step 6.
+  </p>
+</div>
+{% endblock %}

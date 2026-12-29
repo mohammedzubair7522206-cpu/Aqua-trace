@@ -1,0 +1,60 @@
+{% extends "water/base.html" %}
+{% block title %}AquaTrace Hyderabad — Choose Your Area{% endblock %}
+
+{% block public_banner %}
+<div class="container mt-3">
+  <div class="alert aq-warning-banner mb-0" role="alert">
+    <strong>Important notice:</strong> AquaTrace is an independent project, not an HMWSSB service.
+    Complaints filed here do not reach the water board. For official water issues, call the HMWSSB helpline:
+    <a href="tel:155313" class="fw-bold text-dark">155313</a>.
+  </div>
+</div>
+{% endblock %}
+
+{% block content %}
+<div class="mb-4">
+  <h1 class="h3 fw-bold mb-1">Choose a water tank area</h1>
+  <p class="text-muted mb-0">
+    View tank details and supply schedules across 3 Hyderabad zones.
+    <span class="badge badge-unverified ms-1">Tank list: to be verified</span>
+    <span class="badge badge-assumed ms-1">People served &amp; hours: Assumed</span>
+  </p>
+</div>
+
+{% if zones %}
+  <div class="row g-4">
+    {% for zone in zones %}
+      <div class="col-12 col-md-4">
+        <div class="aq-card p-3 h-100">
+          <div class="d-flex justify-content-between align-items-center mb-2">
+            <h2 class="h5 fw-bold mb-0">{{ zone.name }}</h2>
+            {% if zone.in_shortage_plan %}
+              <span class="badge badge-shortage">Shortage plan</span>
+            {% else %}
+              <span class="badge bg-light text-dark border">Comparison</span>
+            {% endif %}
+          </div>
+          <p class="small text-muted mb-3">{{ zone.tanks.count }} tank{{ zone.tanks.count|pluralize }}</p>
+          <div class="list-group list-group-flush">
+            {% for tank in zone.tanks.all %}
+              <a href="{% url 'area_detail' tank.id %}" class="list-group-item list-group-item-action px-0 d-flex justify-content-between align-items-center">
+                <span>
+                  <strong class="d-block">{{ tank.name }}</strong>
+                  <small class="text-muted">{{ tank.type }} &middot; {{ tank.capacity_ml }} ML</small>
+                </span>
+                <span class="text-primary small">View &rsaquo;</span>
+              </a>
+            {% empty %}
+              <p class="text-muted small mb-0">No tanks added yet.</p>
+            {% endfor %}
+          </div>
+        </div>
+      </div>
+    {% endfor %}
+  </div>
+{% else %}
+  <div class="aq-card p-4">
+    <p class="mb-0">No zones or tanks have been seeded yet. Run <code>python manage.py seed</code> to load the 3 zones and 10 tanks.</p>
+  </div>
+{% endif %}
+{% endblock %}

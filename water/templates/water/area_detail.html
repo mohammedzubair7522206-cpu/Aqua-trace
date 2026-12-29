@@ -1,0 +1,81 @@
+{% extends "water/base.html" %}
+{% block title %}{{ tank.name }} — AquaTrace Hyderabad{% endblock %}
+
+{% block public_banner %}
+<div class="container mt-3">
+  <div class="alert aq-warning-banner mb-0" role="alert">
+    <strong>Important notice:</strong> AquaTrace is an independent project, not an HMWSSB service.
+    Complaints filed here do not reach the water board. For official water issues, call the HMWSSB helpline:
+    <a href="tel:155313" class="fw-bold text-dark">155313</a>.
+  </div>
+</div>
+{% endblock %}
+
+{% block content %}
+<nav aria-label="breadcrumb" class="mb-3">
+  <ol class="breadcrumb small">
+    <li class="breadcrumb-item"><a href="{% url 'home' %}">Areas</a></li>
+    <li class="breadcrumb-item active" aria-current="page">{{ tank.name }}</li>
+  </ol>
+</nav>
+
+<div class="aq-card p-4 mb-4">
+  <div class="d-flex flex-wrap justify-content-between align-items-start gap-2 mb-3">
+    <div>
+      <h1 class="h3 fw-bold mb-1">{{ tank.name }}</h1>
+      <p class="text-muted mb-0">
+        Zone: <strong>{{ tank.zone.name }}</strong> &middot;
+        Type: <strong>{{ tank.type }}</strong> &middot;
+        Capacity: <strong>{{ tank.capacity_ml }} ML</strong> ({{ tank.capacity_litres|floatformat:0 }} L)
+      </p>
+    </div>
+    <div>
+      {% if not tank.verified %}
+        <span class="badge badge-unverified">To be verified</span>
+      {% endif %}
+      <span class="badge badge-assumed">Assumed population &amp; schedule</span>
+    </div>
+  </div>
+
+  <div class="row g-3 mt-1">
+    <div class="col-12 col-sm-4">
+      <div class="p-3 bg-light rounded">
+        <div class="small text-muted">Latest status</div>
+        <div class="h5 fw-bold mb-0">{{ status }}</div>
+        {% if latest %}
+          <div class="small text-muted">{{ latest.level_percent|floatformat:1 }}% ({{ latest.get_origin_display }})</div>
+        {% else %}
+          <div class="small text-muted">Simulator runs starting in Step 2.</div>
+        {% endif %}
+      </div>
+    </div>
+    <div class="col-12 col-sm-4">
+      <div class="p-3 bg-light rounded">
+        <div class="small text-muted">People served (Assumed)</div>
+        <div class="h5 fw-bold mb-0">{{ tank.people_served }}</div>
+      </div>
+    </div>
+    <div class="col-12 col-sm-4">
+      <div class="p-3 bg-light rounded">
+        <div class="small text-muted">Daily supply windows (Assumed)</div>
+        {% if windows %}
+          <ul class="list-unstyled mb-0 small fw-semibold">
+            {% for w in windows %}
+              <li>{{ w.start_time|time:"H:i" }} – {{ w.end_time|time:"H:i" }}</li>
+            {% endfor %}
+          </ul>
+        {% else %}
+          <div class="small text-muted">No schedule recorded.</div>
+        {% endif %}
+      </div>
+    </div>
+  </div>
+</div>
+
+<div class="aq-card p-4">
+  <h2 class="h6 fw-bold mb-2">7-day water level chart</h2>
+  <p class="text-muted small mb-0">
+    Historical readings and the 7-day citizen chart will be added in Step 2 (simulator) and Step 7 (citizen view).
+  </p>
+</div>
+{% endblock %}

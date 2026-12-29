@@ -1,0 +1,92 @@
+/* AquaTrace Hyderabad theme: navy, water blue, and cyan */
+:root {
+  --aq-navy: #0b2545;
+  --aq-blue: #136f9f;
+  --aq-cyan: #00b4d8;
+  --aq-ice: #eef7fb;
+  --aq-surface: #ffffff;
+  --aq-border: #d7e6f0;
+  --aq-text: #162436;
+  --aq-muted: #5a6d82;
+}
+
+body {
+  background-color: var(--aq-ice);
+  color: var(--aq-text);
+  font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  min-height: 100vh;
+  display: flex;
+  flex-direction: column;
+}
+
+.aq-navbar {
+  background: linear-gradient(90deg, var(--aq-navy) 0%, var(--aq-blue) 100%);
+}
+
+.aq-brand-dot {
+  display: inline-block;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background-color: var(--aq-cyan);
+  margin-right: 6px;
+}
+
+.aq-warning-banner {
+  background-color: #fff6e0;
+  border-left: 4px solid #d97706;
+  color: #5c3a00;
+  font-size: 0.92rem;
+}
+
+.aq-card {
+  border: 1px solid var(--aq-border);
+  border-radius: 0.75rem;
+  background-color: var(--aq-surface);
+  box-shadow: 0 2px 6px rgba(11, 37, 69, 0.05);
+}
+
+.aq-stat-value {
+  font-size: 1.75rem;
+  font-weight: 700;
+  color: var(--aq-navy);
+}
+
+.btn-aq-primary {
+  background-color: var(--aq-blue);
+  border-color: var(--aq-blue);
+  color: #ffffff;
+}
+
+.btn-aq-primary:hover {
+  background-color: var(--aq-navy);
+  border-color: var(--aq-navy);
+  color: #ffffff;
+}
+
+.badge-assumed {
+  background-color: #e0f2fe;
+  color: #0c4a6e;
+}
+
+.badge-simulated {
+  background-color: #ede9fe;
+  color: #4c1d95;
+}
+
+.badge-unverified {
+  background-color: #fef3c7;
+  color: #92400e;
+}
+
+.badge-shortage {
+  background-color: #fee2e2;
+  color: #991b1b;
+}
+
+.aq-footer {
+  margin-top: auto;
+  background-color: var(--aq-navy);
+  color: #cbd5e1;
+  font-size: 0.88rem;
+}
