@@ -579,6 +579,23 @@ def get_tank_predictions(tank, setting=None):
     }
 
 
+def get_next_supply_window(tank, now_dt=None):
+    """Return a plain-English label for the tank's next scheduled supply window."""
+    windows = list(tank.supply_windows.order_by("start_time"))
+    if not windows:
+        return "No schedule recorded"
+    if now_dt is None:
+        now_dt = timezone.now()
+    local_time = timezone.localtime(now_dt).time()
+    for w in windows:
+        if w.start_time <= local_time < w.end_time:
+            return f"On now until {w.end_time:%H:%M}"
+        if local_time < w.start_time:
+            return f"Today {w.start_time:%H:%M} – {w.end_time:%H:%M}"
+    first = windows[0]
+    return f"Tomorrow {first.start_time:%H:%M} – {first.end_time:%H:%M}"
+
+
 def get_admin_city_charts():
     """Calculate Admin city-wide Chart.js datasets directly from SQLite."""
     from .models import Zone

@@ -19,63 +19,132 @@
   </ol>
 </nav>
 
-<div class="aq-card p-4 mb-4">
+<div class="aq-card p-3 p-md-4 mb-4">
   <div class="d-flex flex-wrap justify-content-between align-items-start gap-2 mb-3">
     <div>
       <h1 class="h3 fw-bold mb-1">{{ tank.name }}</h1>
       <p class="text-muted mb-0">
         Zone: <strong>{{ tank.zone.name }}</strong> &middot;
         Type: <strong>{{ tank.type }}</strong> &middot;
-        Capacity: <strong>{{ tank.capacity_ml }} ML</strong> ({{ tank.capacity_litres|floatformat:0 }} L)
+        Capacity: <strong>{{ tank.capacity_ml }} ML</strong>
       </p>
     </div>
-    <div>
+    <div class="d-flex flex-wrap gap-1">
       {% if not tank.verified %}
         <span class="badge badge-unverified">To be verified</span>
       {% endif %}
-      <span class="badge badge-assumed">Assumed population &amp; schedule</span>
+      <span class="badge badge-assumed">Assumed schedule</span>
+      {% if latest %}
+        <span class="badge badge-simulated">{{ latest.get_origin_display }}</span>
+      {% endif %}
     </div>
   </div>
 
   <div class="row g-3 mt-1">
     <div class="col-12 col-sm-4">
-      <div class="p-3 bg-light rounded">
-        <div class="small text-muted">Latest status</div>
-        <div class="h5 fw-bold mb-0">{{ status }}</div>
+      <div class="p-3 bg-light rounded h-100">
+        <div class="small text-muted">Current tank status</div>
+        <div class="h5 fw-bold mb-0">
+          {% if status == "Normal" %}
+            <span class="text-success">Normal</span>
+          {% elif status == "Warning" %}
+            <span class="text-warning">Warning</span>
+          {% elif status == "Critical" %}
+            <span class="text-danger">Critical</span>
+          {% else %}
+            {{ status }}
+          {% endif %}
+        </div>
         {% if latest %}
-          <div class="small text-muted">{{ latest.level_percent|floatformat:1 }}% ({{ latest.get_origin_display }})</div>
+          <div class="small text-muted">{{ latest.level_percent|floatformat:1 }}% ({{ latest.time|date:"Y-m-d H:i" }})</div>
         {% else %}
-          <div class="small text-muted">Simulator runs starting in Step 2.</div>
+          <div class="small text-muted">No readings recorded yet.</div>
         {% endif %}
       </div>
     </div>
     <div class="col-12 col-sm-4">
-      <div class="p-3 bg-light rounded">
-        <div class="small text-muted">People served (Assumed)</div>
-        <div class="h5 fw-bold mb-0">{{ tank.people_served }}</div>
-      </div>
-    </div>
-    <div class="col-12 col-sm-4">
-      <div class="p-3 bg-light rounded">
-        <div class="small text-muted">Daily supply windows (Assumed)</div>
+      <div class="p-3 bg-light rounded h-100">
+        <div class="small text-muted">Next supply window (Assumed)</div>
+        <div class="h6 fw-bold mb-1">{{ next_supply }}</div>
         {% if windows %}
-          <ul class="list-unstyled mb-0 small fw-semibold">
-            {% for w in windows %}
-              <li>{{ w.start_time|time:"H:i" }} – {{ w.end_time|time:"H:i" }}</li>
-            {% endfor %}
-          </ul>
-        {% else %}
-          <div class="small text-muted">No schedule recorded.</div>
+          <div class="small text-muted">
+            Daily:
+            {% for w in windows %}{{ w.start_time|time:"H:i" }}–{{ w.end_time|time:"H:i" }}{% if not forloop.last %}, {% endif %}{% endfor %}
+          </div>
         {% endif %}
+      </div>
+    </div>
+    <div class="col-12 col-sm-4">
+      <div class="p-3 bg-light rounded h-100">
+        <div class="small text-muted">Area notice</div>
+        {% if tank.zone.in_shortage_plan %}
+          <div class="small fw-semibold text-danger">Listed wholly or partly in the shortage plan.</div>
+        {% else %}
+          <div class="small fw-semibold text-success">Comparison zone (not listed in shortage plan).</div>
+        {% endif %}
+        <div class="small text-muted mt-1">Have an issue? <a href="{% url 'report' %}">Report it</a> (Demo).</div>
       </div>
     </div>
   </div>
 </div>
 
-<div class="aq-card p-4">
-  <h2 class="h6 fw-bold mb-2">7-day water level chart</h2>
-  <p class="text-muted small mb-0">
-    Historical readings and the 7-day citizen chart will be added in Step 2 (simulator) and Step 7 (citizen view).
-  </p>
+<div class="aq-card p-3 p-md-4 mb-4">
+  <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-2">
+    <h2 class="h5 fw-bold mb-0">7-day water level (%)</h2>
+    <span class="badge badge-simulated">Simulated</span>
+  </div>
+  {% if chart_series.labels %}
+    <div style="position: relative; height: 240px;">
+      <canvas id="citizenLevelChart" aria-label="7-day tank level percentage"></canvas>
+    </div>
+  {% else %}
+    <p class="text-muted small mb-0">No readings recorded yet for this area.</p>
+  {% endif %}
 </div>
+
+<div class="d-flex flex-wrap gap-2">
+  <a href="{% url 'report' %}" class="btn btn-aq-primary btn-sm">Report an issue (Demo)</a>
+  <a href="{% url 'track' %}" class="btn btn-outline-primary btn-sm">Track a complaint</a>
+  <a href="{% url 'sources' %}" class="btn btn-outline-secondary btn-sm">View source reservoirs</a>
+</div>
+
+{{ chart_series|json_script:"citizen-chart-series" }}
+{% endblock %}
+
+{% block extra_scripts %}
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.4/dist/chart.umd.min.js"></script>
+<script>
+  const el = document.getElementById("citizen-chart-series");
+  const canvas = document.getElementById("citizenLevelChart");
+  if (el && canvas && typeof Chart !== "undefined") {
+    const series = JSON.parse(el.textContent);
+    if (series.labels.length > 0) {
+      new Chart(canvas, {
+        type: "line",
+        data: {
+          labels: series.labels,
+          datasets: [{
+            label: "Level (%)",
+            data: series.levels,
+            borderColor: "#136f9f",
+            backgroundColor: "rgba(0, 180, 216, 0.16)",
+            fill: true,
+            pointRadius: 0,
+            borderWidth: 2,
+            tension: 0.2
+          }]
+        },
+        options: {
+          responsive: true,
+          maintainAspectRatio: false,
+          plugins: { legend: { display: false } },
+          scales: {
+            y: { min: 0, max: 100, title: { display: true, text: "%" } },
+            x: { ticks: { maxTicksLimit: 6 } }
+          }
+        }
+      });
+    }
+  }
+</script>
 {% endblock %}

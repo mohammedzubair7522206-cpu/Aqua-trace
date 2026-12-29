@@ -25,6 +25,7 @@ from water.services import (
     compute_next_reading,
     evaluate_alerts_for_all_tanks,
     evaluate_alerts_for_tank,
+    get_next_supply_window,
     get_tank_status,
 )
 
@@ -732,3 +733,64 @@ class Step6PredictionsAndAdminTests(TestCase):
         self.assertContains(resp, "Simulated — demonstrates the method, not real demand")
         self.assertContains(resp, "4-week same-weekday average")
         self.assertContains(resp, "Not emptying")
+
+
+class Step7CitizenAndPolishTests(TestCase):
+    @classmethod
+    def setUpTestData(cls):
+        with patch.dict(os.environ, {"AQUATRACE_DEMO_PASSWORD": TEST_DEMO_PASSWORD}):
+            call_command("seed", stdout=StringIO())
+        call_command("simulate", "--days", "7", "--seed", "5", stdout=StringIO())
+
+    def test_area_detail_shows_7day_chart_and_hides_internal_data(self):
+        tank = Tank.objects.filter(zone__name="Serilingampally").first()
+        tank.active_fault = "leak"
+        tank.save(update_fields=["active_fault"])
+
+        Complaint.objects.create(
+            code="AQ-777777",
+            tank=tank,
+            category="no_water",
+            description="Private complaint detail",
+            address="Secret lane",
+            citizen_name="Hidden Citizen",
+            phone="9876500000",
+            status="new",
+        )
+
+        latest = tank.readings.order_by("-time").first()
+        resp = self.client.get(f"/area/{tank.id}/")
+        self.assertEqual(resp.status_code, 200)
+        self.assertContains(resp, "155313")
+        self.assertContains(resp, "independent project")
+        self.assertContains(resp, "shortage plan")
+        self.assertContains(resp, "Simulated")
+
+        # Must never leak internal or private info
+        self.assertNotContains(resp, "Demo fault switch")
+        self.assertNotContains(resp, "officer_serilingampally")
+        self.assertNotContains(resp, "Hidden Citizen")
+        self.assertNotContains(resp, "9876500000")
+        self.assertNotContains(resp, "AQ-777777")
+
+        # Chart JSON must match latest reading in SQLite
+        content = resp.content.decode("utf-8")
+        marker = '<script id="citizen-chart-series" type="application/json">'
+        self.assertIn(marker, content)
+        payload = content.split(marker, 1)[1].split("</script>", 1)[0]
+        series = json.loads(payload)
+        self.assertGreater(len(series["labels"]), 0)
+        self.assertAlmostEqual(series["levels"][-1], round(latest.level_percent, 2), places=2)
+
+    def test_next_supply_window_messages(self):
+        tank = Tank.objects.first()
+        tz = timezone.get_current_timezone()
+        d = timezone.localdate()
+
+        before = timezone.make_aware(datetime.combine(d, time(5, 0)), tz)
+        during = timezone.make_aware(datetime.combine(d, time(6, 30)), tz)
+        after = timezone.make_aware(datetime.combine(d, time(20, 0)), tz)
+
+        self.assertEqual(get_next_supply_window(tank, before), "Today 06:00 – 08:00")
+        self.assertEqual(get_next_supply_window(tank, during), "On now until 08:00")
+        self.assertEqual(get_next_supply_window(tank, after), "Tomorrow 06:00 – 08:00")

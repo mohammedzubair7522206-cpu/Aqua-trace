@@ -90,3 +90,23 @@ body {
   color: #cbd5e1;
   font-size: 0.88rem;
 }
+
+/* Mobile-first polish for 360px screens */
+html,
+body {
+  overflow-x: hidden;
+}
+
+@media (max-width: 575.98px) {
+  .aq-stat-value {
+    font-size: 1.4rem;
+  }
+
+  .navbar-brand {
+    font-size: 1rem;
+  }
+
+  .aq-card {
+    border-radius: 0.6rem;
+  }
+}

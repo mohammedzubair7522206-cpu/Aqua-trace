@@ -18,6 +18,7 @@ from .services import (
     get_admin_city_charts,
     get_complaint_priority_and_due,
     get_dashboard_url_for_user,
+    get_next_supply_window,
     get_settings,
     get_tank_chart_series,
     get_tank_predictions,
@@ -42,11 +43,16 @@ def home(request):
 
 
 def area_detail(request, tank_id):
-    """Public tank status page (full 7-day chart arrives in Step 7)."""
+    """Public citizen tank status page with 7-day level graph and next supply window.
+
+    Never exposes internal alerts, fault switches, staff details, or complaint data.
+    """
     tank = get_object_or_404(Tank.objects.select_related("zone"), pk=tank_id, active=True)
     latest = tank.readings.order_by("-time").first()
     status = get_tank_status(latest.level_percent) if latest else "No data"
     windows = tank.supply_windows.all()
+    next_supply = get_next_supply_window(tank)
+    chart_series = get_tank_chart_series(tank, hours=168)
     return render(
         request,
         "water/area_detail.html",
@@ -55,6 +61,11 @@ def area_detail(request, tank_id):
             "latest": latest,
             "status": status,
             "windows": windows,
+            "next_supply": next_supply,
+            "chart_series": {
+                "labels": chart_series["labels"],
+                "levels": chart_series["levels"],
+            },
         },
     )
 
