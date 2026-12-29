@@ -17,11 +17,14 @@
         {{ tank.zone.name }} &middot; {{ tank.type }} &middot; {{ tank.capacity_ml }} ML ({{ tank.capacity_litres|floatformat:0 }} L)
       </p>
     </div>
-    <div>
+    <div class="d-flex flex-wrap gap-1">
       {% if not tank.verified %}
         <span class="badge badge-unverified">To be verified</span>
       {% endif %}
       <span class="badge badge-assumed">Assumed population &amp; schedule</span>
+      {% if latest %}
+        <span class="badge badge-simulated">{{ latest.get_origin_display }}</span>
+      {% endif %}
     </div>
   </div>
 
@@ -35,13 +38,13 @@
     <div class="col-6 col-md-3">
       <div class="p-3 bg-light rounded">
         <div class="small text-muted">Level</div>
-        <div class="h5 fw-bold mb-0">{% if latest %}{{ latest.level_percent|floatformat:1 }}%{% else %}No data{% endif %}</div>
+        <div class="h5 fw-bold mb-0">{% if latest %}{{ latest.level_percent|floatformat:2 }}%{% else %}No data{% endif %}</div>
       </div>
     </div>
     <div class="col-6 col-md-3">
       <div class="p-3 bg-light rounded">
-        <div class="small text-muted">People served (Assumed)</div>
-        <div class="h5 fw-bold mb-0">{{ tank.people_served }}</div>
+        <div class="small text-muted">Stored volume</div>
+        <div class="h5 fw-bold mb-0">{% if latest %}{{ latest.volume_litres|floatformat:0 }} L{% else %}No data{% endif %}</div>
       </div>
     </div>
     <div class="col-6 col-md-3">
@@ -51,7 +54,69 @@
       </div>
     </div>
   </div>
+
+  {% if latest %}
+    <div class="row g-3 mt-1">
+      <div class="col-6 col-md-3">
+        <div class="p-3 bg-light rounded">
+          <div class="small text-muted">Latest inflow (15 min)</div>
+          <div class="h6 fw-bold mb-0">{{ latest.inflow_litres|floatformat:1 }} L</div>
+        </div>
+      </div>
+      <div class="col-6 col-md-3">
+        <div class="p-3 bg-light rounded">
+          <div class="small text-muted">Latest outflow (15 min)</div>
+          <div class="h6 fw-bold mb-0">{{ latest.outflow_litres|floatformat:1 }} L</div>
+        </div>
+      </div>
+      <div class="col-6 col-md-3">
+        <div class="p-3 bg-light rounded">
+          <div class="small text-muted">People served (Assumed)</div>
+          <div class="h6 fw-bold mb-0">{{ tank.people_served }}</div>
+        </div>
+      </div>
+      <div class="col-6 col-md-3">
+        <div class="p-3 bg-light rounded">
+          <div class="small text-muted">Latest reading time</div>
+          <div class="h6 fw-bold mb-0">{{ latest.time|date:"Y-m-d H:i" }}</div>
+        </div>
+      </div>
+    </div>
+  {% endif %}
 </div>
+
+<div class="d-flex justify-content-between align-items-center mb-3">
+  <h2 class="h5 fw-bold mb-0">Tank readings graphs</h2>
+  <div class="btn-group btn-group-sm" role="group" aria-label="Time range">
+    <a href="?range=24h" class="btn {% if range_param == '24h' %}btn-aq-primary{% else %}btn-outline-secondary{% endif %}">Last 24h</a>
+    <a href="?range=7d" class="btn {% if range_param == '7d' %}btn-aq-primary{% else %}btn-outline-secondary{% endif %}">Last 7 days</a>
+  </div>
+</div>
+
+{% if chart_series.labels %}
+  <div class="row g-4 mb-4">
+    <div class="col-12 col-lg-6">
+      <div class="aq-card p-3">
+        <h3 class="h6 fw-bold mb-2">Tank level (%)</h3>
+        <div style="position: relative; height: 260px;">
+          <canvas id="levelChart" aria-label="Tank level percentage over time"></canvas>
+        </div>
+      </div>
+    </div>
+    <div class="col-12 col-lg-6">
+      <div class="aq-card p-3">
+        <h3 class="h6 fw-bold mb-2">Inflow vs Outflow (litres per 15 min)</h3>
+        <div style="position: relative; height: 260px;">
+          <canvas id="flowChart" aria-label="Inflow versus outflow"></canvas>
+        </div>
+      </div>
+    </div>
+  </div>
+{% else %}
+  <div class="aq-card p-4 mb-4">
+    <p class="text-muted mb-0">No readings recorded yet for this tank. Run <code>python manage.py simulate --days 35</code>.</p>
+  </div>
+{% endif %}
 
 <div class="aq-card p-4">
   <h2 class="h6 fw-bold mb-2">Daily supply windows (Assumed)</h2>
@@ -65,7 +130,78 @@
     <p class="text-muted small">No supply windows defined.</p>
   {% endif %}
   <p class="text-muted small mb-0">
-    Graphs for tank level, inflow vs outflow, and forecasts will be added in Step 3 and Step 6.
+    Predictions (hours to empty, next-day demand, and shortage risk) will be added in Step 6.
   </p>
 </div>
+
+{{ chart_series|json_script:"tank-chart-series" }}
+{% endblock %}
+
+{% block extra_scripts %}
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.4/dist/chart.umd.min.js"></script>
+<script>
+  const seriesEl = document.getElementById("tank-chart-series");
+  if (seriesEl && typeof Chart !== "undefined") {
+    const series = JSON.parse(seriesEl.textContent);
+    if (series.labels.length > 0 && document.getElementById("levelChart")) {
+      new Chart(document.getElementById("levelChart"), {
+        type: "line",
+        data: {
+          labels: series.labels,
+          datasets: [{
+            label: "Level (%)",
+            data: series.levels,
+            borderColor: "#136f9f",
+            backgroundColor: "rgba(0, 180, 216, 0.15)",
+            fill: true,
+            pointRadius: 0,
+            borderWidth: 2,
+            tension: 0.2
+          }]
+        },
+        options: {
+          responsive: true,
+          maintainAspectRatio: false,
+          scales: {
+            y: { min: 0, max: 100, title: { display: true, text: "%" } },
+            x: { ticks: { maxTicksLimit: 8 } }
+          }
+        }
+      });
+
+      new Chart(document.getElementById("flowChart"), {
+        type: "line",
+        data: {
+          labels: series.labels,
+          datasets: [
+            {
+              label: "Inflow (L)",
+              data: series.inflows,
+              borderColor: "#0b2545",
+              pointRadius: 0,
+              borderWidth: 2,
+              tension: 0.1
+            },
+            {
+              label: "Outflow (L)",
+              data: series.outflows,
+              borderColor: "#d97706",
+              pointRadius: 0,
+              borderWidth: 2,
+              tension: 0.1
+            }
+          ]
+        },
+        options: {
+          responsive: true,
+          maintainAspectRatio: false,
+          scales: {
+            y: { beginAtZero: true, title: { display: true, text: "Litres" } },
+            x: { ticks: { maxTicksLimit: 8 } }
+          }
+        }
+      });
+    }
+  }
+</script>
 {% endblock %}

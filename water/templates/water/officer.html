@@ -2,37 +2,149 @@
 {% block title %}Zone Dashboard — AquaTrace Hyderabad{% endblock %}
 
 {% block content %}
-<div class="mb-4">
-  <h1 class="h3 fw-bold mb-1">Zone dashboard: {{ zone_title }}</h1>
-  <p class="text-muted mb-0">
-    {% if is_admin %}
-      Signed in as Admin — showing tanks across all zones.
-    {% else %}
-      Signed in as Monitoring Officer — showing only tanks in your assigned zone.
-    {% endif %}
-  </p>
+<div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-4">
+  <div>
+    <h1 class="h3 fw-bold mb-1">Zone dashboard: {{ zone_title }}</h1>
+    <p class="text-muted mb-0">
+      {% if is_admin %}
+        Signed in as Admin — showing tanks across all zones.
+      {% else %}
+        Signed in as Monitoring Officer — showing only tanks in your assigned zone.
+      {% endif %}
+      <span class="badge badge-simulated ms-1">Readings: Simulated</span>
+    </p>
+  </div>
+</div>
+
+<div class="row g-3 mb-4">
+  <div class="col-6 col-md-3">
+    <div class="aq-card p-3">
+      <div class="small text-muted">Normal (&gt;50%)</div>
+      <div class="aq-stat-value text-success">{{ status_counts.normal }}</div>
+    </div>
+  </div>
+  <div class="col-6 col-md-3">
+    <div class="aq-card p-3">
+      <div class="small text-muted">Warning (20–50%)</div>
+      <div class="aq-stat-value text-warning">{{ status_counts.warning }}</div>
+    </div>
+  </div>
+  <div class="col-6 col-md-3">
+    <div class="aq-card p-3">
+      <div class="small text-muted">Critical (&le;20%)</div>
+      <div class="aq-stat-value text-danger">{{ status_counts.critical }}</div>
+    </div>
+  </div>
+  <div class="col-6 col-md-3">
+    <div class="aq-card p-3">
+      <div class="small text-muted">No data</div>
+      <div class="aq-stat-value text-secondary">{{ status_counts.no_data }}</div>
+    </div>
+  </div>
+</div>
+
+<div class="row g-4 mb-4">
+  <div class="col-12 col-lg-5">
+    <div class="aq-card p-3 h-100">
+      <h2 class="h6 fw-bold mb-3">Status count by tank</h2>
+      <div style="position: relative; height: 220px;">
+        <canvas id="statusCountChart" aria-label="Status count by tank"></canvas>
+      </div>
+    </div>
+  </div>
+  <div class="col-12 col-lg-7">
+    <div class="aq-card p-3 h-100">
+      <h2 class="h6 fw-bold mb-2">Open alerts &amp; complaints</h2>
+      <div class="row g-3">
+        <div class="col-12 col-md-6">
+          <div class="small fw-semibold text-muted mb-1">Active alerts ({{ alerts|length }})</div>
+          {% if alerts %}
+            <ul class="list-group list-group-flush small">
+              {% for a in alerts %}
+                <li class="list-group-item px-0 py-1 d-flex justify-content-between">
+                  <span>{{ a.tank.name }} — {{ a.get_type_display }}</span>
+                  <span class="badge bg-warning text-dark">{{ a.get_severity_display }}</span>
+                </li>
+              {% endfor %}
+            </ul>
+          {% else %}
+            <p class="small text-muted mb-0">No active alerts. Automated alert rules arrive in Step 4.</p>
+          {% endif %}
+        </div>
+        <div class="col-12 col-md-6">
+          <div class="small fw-semibold text-muted mb-1">Open complaints ({{ complaints|length }})</div>
+          {% if complaints %}
+            <ul class="list-group list-group-flush small">
+              {% for c in complaints %}
+                <li class="list-group-item px-0 py-1 d-flex justify-content-between">
+                  <span>{{ c.code }} — {{ c.get_category_display }}</span>
+                  <span class="badge bg-info text-dark">{{ c.get_status_display }}</span>
+                </li>
+              {% endfor %}
+            </ul>
+          {% else %}
+            <p class="small text-muted mb-0">No open complaints. Citizen complaint workflow arrives in Step 5.</p>
+          {% endif %}
+        </div>
+      </div>
+    </div>
+  </div>
 </div>
 
 <div class="row g-3">
-  {% for tank in tanks %}
+  {% for item in summaries %}
     <div class="col-12 col-md-6 col-lg-4">
       <div class="aq-card p-3 h-100 d-flex flex-column justify-content-between">
         <div>
           <div class="d-flex justify-content-between align-items-start gap-2 mb-1">
-            <h2 class="h6 fw-bold mb-0">{{ tank.name }}</h2>
-            <span class="badge bg-light text-dark border">{{ tank.type }}</span>
+            <h2 class="h6 fw-bold mb-0">{{ item.tank.name }}</h2>
+            {% if item.status == "Normal" %}
+              <span class="badge bg-success">Normal</span>
+            {% elif item.status == "Warning" %}
+              <span class="badge bg-warning text-dark">Warning</span>
+            {% elif item.status == "Critical" %}
+              <span class="badge bg-danger">Critical</span>
+            {% else %}
+              <span class="badge bg-secondary">No data</span>
+            {% endif %}
           </div>
-          <p class="small text-muted mb-2">{{ tank.zone.name }} &middot; {{ tank.capacity_ml }} ML</p>
-          <p class="small mb-2">
-            People served: <strong>{{ tank.people_served }}</strong>
-            <span class="badge badge-assumed ms-1">Assumed</span>
+          <p class="small text-muted mb-2">
+            {{ item.tank.zone.name }} &middot; {{ item.tank.type }} &middot; {{ item.tank.capacity_ml }} ML
           </p>
-          {% if not tank.verified %}
+
+          {% if item.latest %}
+            <div class="d-flex justify-content-between align-items-baseline mb-1">
+              <span class="h4 fw-bold mb-0">{{ item.latest.level_percent|floatformat:2 }}%</span>
+              <span class="small text-muted">{{ item.latest.volume_litres|floatformat:0 }} L</span>
+            </div>
+            <div class="progress mb-2" style="height: 8px;">
+              <div
+                class="progress-bar {% if item.status == 'Normal' %}bg-success{% elif item.status == 'Warning' %}bg-warning{% else %}bg-danger{% endif %}"
+                role="progressbar"
+                style="width: {{ item.latest.level_percent }}%;"
+                aria-valuenow="{{ item.latest.level_percent }}"
+                aria-valuemin="0"
+                aria-valuemax="100"
+              ></div>
+            </div>
+            <div class="small text-muted mb-2">
+              Inflow: <strong>{{ item.latest.inflow_litres|floatformat:0 }} L</strong> &middot;
+              Outflow: <strong>{{ item.latest.outflow_litres|floatformat:0 }} L</strong>
+            </div>
+            <div class="small text-muted mb-2">
+              Updated: {{ item.latest.time|date:"Y-m-d H:i" }}
+              <span class="badge badge-simulated ms-1">{{ item.latest.get_origin_display }}</span>
+            </div>
+          {% else %}
+            <p class="small text-muted mb-2">No readings yet. Run <code>python manage.py simulate</code>.</p>
+          {% endif %}
+
+          {% if not item.tank.verified %}
             <span class="badge badge-unverified">To be verified</span>
           {% endif %}
         </div>
         <div class="mt-3">
-          <a href="{% url 'tank_detail' tank.id %}" class="btn btn-aq-primary btn-sm w-100">Open tank detail</a>
+          <a href="{% url 'tank_detail' item.tank.id %}" class="btn btn-aq-primary btn-sm w-100">Open tank detail &amp; graphs</a>
         </div>
       </div>
     </div>
@@ -42,4 +154,34 @@
     </div>
   {% endfor %}
 </div>
+
+{{ chart_data|json_script:"officer-status-data" }}
+{% endblock %}
+
+{% block extra_scripts %}
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.4/dist/chart.umd.min.js"></script>
+<script>
+  const statusEl = document.getElementById("officer-status-data");
+  if (statusEl && typeof Chart !== "undefined") {
+    const data = JSON.parse(statusEl.textContent);
+    new Chart(document.getElementById("statusCountChart"), {
+      type: "bar",
+      data: {
+        labels: data.labels,
+        datasets: [{
+          label: "Tanks",
+          data: data.counts,
+          backgroundColor: ["#198754", "#ffc107", "#dc3545", "#6c757d"],
+          borderRadius: 6
+        }]
+      },
+      options: {
+        responsive: true,
+        maintainAspectRatio: false,
+        plugins: { legend: { display: false } },
+        scales: { y: { beginAtZero: true, ticks: { precision: 0 } } }
+      }
+    });
+  }
+</script>
 {% endblock %}

@@ -36,7 +36,13 @@ All demo accounts use the password stored in `AQUATRACE_DEMO_PASSWORD` inside yo
 - `officer_serilingampally`, `officer_quthbullapur`, `officer_alwal` (Monitoring Officers)
 - `tech_serilingampally`, `tech_quthbullapur`, `tech_alwal` (Field Technicians)
 
+To import real HMWSSB source reservoir data from CSV:
+```powershell
+python manage.py import_sources path\to\reservoirs_daily.csv
+```
+
 ## Documentation
 - [Build Progress](docs/PROGRESS.md)
 - [Step 1 Report](docs/STEP_1_REPORT.md)
 - [Step 2 Report](docs/STEP_2_REPORT.md)
+- [Step 3 Report](docs/STEP_3_REPORT.md)

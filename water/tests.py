@@ -1,7 +1,10 @@
 """Step 1 tests: seed idempotency, services rules, and role-based access control."""
+import json
 import os
+import tempfile
 from datetime import datetime, time
 from io import StringIO
+from pathlib import Path
 from unittest.mock import patch
 
 from django.contrib.auth import get_user_model
@@ -9,10 +12,12 @@ from django.core.management import call_command
 from django.test import TestCase
 from django.utils import timezone
 
-from water.models import Profile, SupplyWindow, Tank, TankReading, Zone
+from water.models import Profile, SourceReading, SupplyWindow, Tank, TankReading, Zone
 from water.services import (
     calculate_level_percent,
     calculate_people_served,
+    calculate_source_days_of_water,
+    calculate_source_percent_full,
     compute_next_reading,
     get_tank_status,
 )
@@ -168,3 +173,84 @@ class Step2SimulatorTests(TestCase):
         leak = compute_next_reading(tank, outside_dt, start_vol, windows)
         unexplained = leak.inflow_litres - leak.outflow_litres - (leak.volume_litres - start_vol)
         self.assertAlmostEqual(unexplained, leak.inflow_litres * 0.10, delta=1.0)
+
+
+class Step3OfficerAndSourcesTests(TestCase):
+    @classmethod
+    def setUpTestData(cls):
+        with patch.dict(os.environ, {"AQUATRACE_DEMO_PASSWORD": TEST_DEMO_PASSWORD}):
+            call_command("seed", stdout=StringIO())
+        call_command("simulate", "--days", "2", "--seed", "11", stdout=StringIO())
+
+    def test_officer_dashboard_matches_database_values_and_zone_scope(self):
+        self.client.login(username="officer_serilingampally", password=TEST_DEMO_PASSWORD)
+        resp = self.client.get("/officer/")
+        self.assertEqual(resp.status_code, 200)
+
+        serilingampally_tanks = Tank.objects.filter(zone__name="Serilingampally")
+        alwal_tank = Tank.objects.filter(zone__name="Alwal").first()
+
+        for tank in serilingampally_tanks:
+            latest = tank.readings.order_by("-time").first()
+            self.assertContains(resp, tank.name)
+            self.assertContains(resp, f"{latest.level_percent:.2f}%")
+
+        # Another zone's tank must not appear on the officer's dashboard.
+        self.assertNotContains(resp, alwal_tank.name)
+
+    def test_tank_detail_chart_json_matches_stored_readings(self):
+        tank = Tank.objects.filter(zone__name="Serilingampally").first()
+        latest = tank.readings.order_by("-time").first()
+
+        self.client.login(username="officer_serilingampally", password=TEST_DEMO_PASSWORD)
+        resp = self.client.get(f"/tanks/{tank.id}/?range=24h")
+        self.assertEqual(resp.status_code, 200)
+        self.assertContains(resp, f"{latest.level_percent:.2f}%")
+        self.assertContains(resp, f"{latest.volume_litres:.0f} L")
+
+        content = resp.content.decode("utf-8")
+        marker = '<script id="tank-chart-series" type="application/json">'
+        self.assertIn(marker, content)
+        payload = content.split(marker, 1)[1].split("</script>", 1)[0]
+        series = json.loads(payload)
+
+        # Last point in chart series must equal the latest reading in SQLite.
+        self.assertGreater(len(series["labels"]), 0)
+        self.assertAlmostEqual(series["levels"][-1], round(latest.level_percent, 2), places=2)
+        self.assertAlmostEqual(series["inflows"][-1], round(latest.inflow_litres, 1), places=1)
+        self.assertAlmostEqual(series["outflows"][-1], round(latest.outflow_litres, 1), places=1)
+
+    def test_source_calculations_use_storage_not_height(self):
+        # 2.0 / 4.0 TMC = 50.0%
+        self.assertEqual(calculate_source_percent_full(2.0, 4.0), 50.0)
+        # 1.0 TMC * 28316.8 / 283.168 MLD = 100.0 days
+        self.assertEqual(calculate_source_days_of_water(1.0, 283.168), 100.0)
+        self.assertIsNone(calculate_source_percent_full(1.0, 0))
+        self.assertIsNone(calculate_source_days_of_water(1.0, 0))
+
+    def test_import_sources_filters_six_reservoirs_and_is_idempotent(self):
+        csv_text = (
+            "reservoir,date,level,full_level,unit,storage_tmc,capacity_tmc,drawl_mld\n"
+            "Osman Sagar,2026-12-28,1780,1790,ft,2.0,4.0,100.0\n"
+            "Himayat Sagar,2026-12-28,1750,1763.5,ft,1.5,3.0,50.0\n"
+            "Unknown Lake,2026-12-28,100,200,ft,1.0,2.0,10.0\n"
+        )
+        with tempfile.TemporaryDirectory() as tmpdir:
+            csv_path = Path(tmpdir) / "reservoirs_daily.csv"
+            csv_path.write_text(csv_text, encoding="utf-8")
+
+            out = StringIO()
+            call_command("import_sources", str(csv_path), stdout=out)
+            self.assertEqual(SourceReading.objects.count(), 2)
+            self.assertIn("CSV columns found:", out.getvalue())
+
+            # Running a second time must update, not duplicate.
+            call_command("import_sources", str(csv_path), stdout=StringIO())
+            self.assertEqual(SourceReading.objects.count(), 2)
+
+        resp = self.client.get("/sources/")
+        self.assertEqual(resp.status_code, 200)
+        self.assertContains(resp, "Osman Sagar")
+        self.assertContains(resp, "50.0%")
+        self.assertContains(resp, "rough estimate")
+        self.assertNotContains(resp, "Unknown Lake")

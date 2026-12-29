@@ -98,6 +98,68 @@ def is_in_supply_window(local_dt, windows):
     return False
 
 
+def calculate_source_percent_full(storage_tmc, capacity_tmc):
+    """Return reservoir percent full from storage / capacity (NEVER from height)."""
+    if storage_tmc is None or capacity_tmc is None or capacity_tmc <= 0:
+        return None
+    pct = (float(storage_tmc) / float(capacity_tmc)) * 100.0
+    return round(max(0.0, min(100.0, pct)), 1)
+
+
+def calculate_source_days_of_water(storage_tmc, drawl_mld):
+    """Rough estimate: storage (TMC) * 28,316.8 / daily draw (MLD)."""
+    if storage_tmc is None or drawl_mld is None or drawl_mld <= 0:
+        return None
+    return round((float(storage_tmc) * 28316.8) / float(drawl_mld), 1)
+
+
+def get_tank_summary(tank, setting=None):
+    """Return latest reading and status dictionary for a tank."""
+    if setting is None:
+        setting = get_settings()
+    latest = tank.readings.order_by("-time").first()
+    if latest:
+        status = get_tank_status(latest.level_percent, setting=setting)
+    else:
+        status = "No data"
+    return {
+        "tank": tank,
+        "latest": latest,
+        "status": status,
+        "open_alerts": tank.alerts.filter(status__in=["open", "assigned"]).count(),
+        "open_complaints": tank.complaints.exclude(status__in=["closed", "rejected"]).count(),
+    }
+
+
+def get_tank_chart_series(tank, hours=24):
+    """Return chart arrays from SQLite readings for the requested lookback window."""
+    latest = tank.readings.order_by("-time").first()
+    if not latest:
+        return {"labels": [], "levels": [], "inflows": [], "outflows": []}
+
+    cutoff = latest.time - timedelta(hours=hours)
+    qs = tank.readings.filter(time__gte=cutoff).order_by("time")
+
+    labels = []
+    levels = []
+    inflows = []
+    outflows = []
+    for r in qs:
+        local_dt = timezone.localtime(r.time)
+        fmt = "%H:%M" if hours <= 24 else "%b %d %H:%M"
+        labels.append(local_dt.strftime(fmt))
+        levels.append(round(r.level_percent, 2))
+        inflows.append(round(r.inflow_litres, 1))
+        outflows.append(round(r.outflow_litres, 1))
+
+    return {
+        "labels": labels,
+        "levels": levels,
+        "inflows": inflows,
+        "outflows": outflows,
+    }
+
+
 def compute_next_reading(tank, reading_time, previous_volume, windows, setting=None, rng=None, apply_fault=True):
     """Calculate one 15-minute simulated reading for a tank without saving it.
 
